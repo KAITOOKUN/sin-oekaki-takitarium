@@ -1,0 +1,3405 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>お絵かき多北リウム - Interactive Digital Aquarium</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Google Fonts: Zen Maru Gothic & Noto Sans JP -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700&family=Zen+Maru+Gothic:wght@500;700;900&display=swap" rel="stylesheet" />
+  <!-- QRCode.js (iPad連携用QRコード自動生成) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+
+  <style>
+    :root {
+      --font-rounded: 'Zen Maru Gothic', 'Noto Sans JP', sans-serif;
+    }
+
+    html, body {
+      font-family: var(--font-rounded);
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100dvh;
+      overflow: hidden;
+      background-color: #031525;
+      color: #f0f9ff;
+      user-select: none;
+      -webkit-user-select: none;
+      overscroll-behavior: none;
+    }
+
+    /* Apple Pencil / タッチ描画中のスクロールやズームを完全防止 */
+    .drawing-surface {
+      touch-action: none;
+      -webkit-touch-callout: none;
+    }
+
+    /* カスタムスクロールバー */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: rgba(255, 255, 255, 0.05);
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: rgba(56, 189, 248, 0.35);
+      border-radius: 9999px;
+    }
+
+    /* QRコードコンテナの白枠整形 */
+    #qrCodeBox img, #qrCodeBox canvas {
+      display: block;
+      margin: 0 auto;
+      border-radius: 0.5rem;
+    }
+  </style>
+</head>
+<body class="relative w-full h-[100dvh] overflow-hidden bg-slate-950">
+
+  <!-- 非表示のウェブカメラ映像要素（水槽側の手かざしインタラクション用） -->
+  <video id="webcamVideo" playsinline autoplay muted class="hidden"></video>
+
+  <!-- =========================================================
+       1. 大画面・水槽ビュー (AQUARIUM VIEW)
+       ========================================================= -->
+  <main id="aquariumView" class="relative w-full h-full">
+    <!-- 水槽メインキャンバス -->
+    <canvas id="aquariumCanvas" class="block w-full h-full cursor-pointer"></canvas>
+
+    <!-- タップ削除モード中の上部バナー -->
+    <div id="deleteModeBanner" class="hidden fixed top-16 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2.5 bg-rose-600/95 text-white px-4 py-2 rounded-full shadow-2xl border border-rose-300/60 text-xs sm:text-sm font-black backdrop-blur-md">
+      <span>🎯 消したい魚をタップしてください</span>
+      <button id="btnExitDeleteMode" class="bg-slate-950/60 hover:bg-slate-950 text-white px-2.5 py-0.5 rounded-full text-[11px] font-bold transition">
+        終了
+      </button>
+    </div>
+
+    <!-- 左上：タイトル＆環境コントロール -->
+    <div class="fixed top-3 left-3 sm:top-4 sm:left-4 z-20 flex flex-wrap items-center gap-2 pointer-events-none">
+      <div class="flex items-center gap-2.5 bg-slate-900/65 backdrop-blur-md border border-cyan-300/20 px-3.5 py-2 rounded-2xl shadow-xl pointer-events-auto">
+        <span class="text-xl sm:text-2xl">🐠</span>
+        <div>
+          <h1 class="text-sm sm:text-base font-black tracking-wide text-white leading-tight">お絵かき多北リウム</h1>
+          <p id="fishCountLabel" class="text-[11px] text-cyan-200/80">泳いでいる生きもの: 5匹</p>
+        </div>
+      </div>
+
+      <!-- 昼の海 / 深海発光 切り替え -->
+      <button id="btnToggleTheme" class="pointer-events-auto flex items-center gap-1.5 bg-slate-900/65 hover:bg-slate-800/80 backdrop-blur-md border border-white/15 px-3 py-2 rounded-2xl text-xs font-bold text-cyan-100 shadow-lg transition active:scale-95" title="海の明るさを切り替え">
+        <span id="themeIcon">☀️</span>
+        <span id="themeLabel" class="hidden sm:inline">昼の海</span>
+      </button>
+
+      <!-- カメラで手をかざすインタラクション -->
+      <button id="btnToggleCamInteract" class="pointer-events-auto flex items-center gap-1.5 bg-slate-900/65 hover:bg-slate-800/80 backdrop-blur-md border border-white/15 px-3 py-2 rounded-2xl text-xs font-bold text-cyan-100 shadow-lg transition active:scale-95" title="ウェブカメラの前で手を振ると魚が反応します">
+        <span>📷</span>
+        <span id="camInteractLabel" class="hidden sm:inline">手かざし反応: OFF</span>
+      </button>
+
+      <!-- サウンド ON/OFF -->
+      <button id="btnToggleSound" class="pointer-events-auto flex items-center justify-center bg-slate-900/65 hover:bg-slate-800/80 backdrop-blur-md border border-white/15 w-9 h-9 rounded-2xl text-sm shadow-lg transition active:scale-95" title="効果音のオン/オフ">
+        <span id="soundIcon">🔊</span>
+      </button>
+    </div>
+
+    <!-- 右上：管理者・iPad連携ルーム番号 & QRコードカード -->
+    <div id="syncCard" class="fixed top-3 right-3 sm:top-4 sm:right-4 z-20 flex flex-col items-end gap-1.5">
+      <div class="flex flex-wrap items-center justify-end gap-1.5">
+        <!-- 管理者：承認待ちキュー＆個別削除ボタン -->
+        <button id="btnToggleAdminPanel" class="relative flex items-center gap-1.5 bg-amber-500/25 hover:bg-amber-500/35 backdrop-blur-md border border-amber-300/40 px-3 py-1.5 rounded-xl text-xs font-bold text-amber-100 shadow-lg transition active:scale-95" title="投稿された絵の許可・削除・リセットを管理します（パスワード: 0920）">
+          <span id="adminLockIcon">🔒</span>
+          <span>管理者</span>
+          <span id="pendingBadge" class="hidden bg-rose-500 text-white text-[10px] font-black px-1.5 py-0.5 rounded-full animate-bounce">0</span>
+        </button>
+
+        <!-- iPad連携バッジ開閉ボタン -->
+        <button id="btnToggleSyncCard" class="flex items-center gap-1.5 bg-cyan-500/25 hover:bg-cyan-500/35 backdrop-blur-md border border-cyan-300/40 px-3 py-1.5 rounded-xl text-xs font-bold text-cyan-100 shadow-lg transition active:scale-95">
+          <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" id="peerStatusDot"></span>
+          <span>iPad連携: <strong id="roomCodeDisplay" class="font-mono tracking-wider text-white">----</strong></span>
+          <span id="syncCardChevron" class="text-[10px] opacity-80">▼</span>
+        </button>
+
+        <!-- 右上パネル＆UIを隠すボタン -->
+        <button id="btnHideHud" class="bg-slate-900/65 hover:bg-slate-800/85 backdrop-blur-md border border-white/15 px-2.5 py-1.5 rounded-xl text-xs font-bold text-slate-200 hover:text-white shadow-lg transition active:scale-95" title="ボタンやパネルを隠して水槽だけにする">
+          👁️ 隠す
+        </button>
+      </div>
+
+      <!-- 展開されるQRコード＆接続案内パネル（コンパクトサイズ・初期から表示） -->
+      <div id="syncCardBody" class="w-52 sm:w-56 bg-slate-900/85 backdrop-blur-xl border border-cyan-300/25 rounded-2xl p-3 shadow-2xl text-center space-y-2 transition-all">
+        <div class="flex items-center justify-between">
+          <p class="text-[11px] font-bold text-cyan-200">📱 iPad連携</p>
+          <button id="btnCloseSyncBody" class="text-[10px] text-slate-400 hover:text-white px-1.5 py-0.5 rounded bg-white/5">✕ 閉じる</button>
+        </div>
+        <div id="qrCodeBox" class="bg-white p-2 rounded-xl w-28 h-28 mx-auto flex items-center justify-center shadow-inner">
+          <span class="text-[10px] text-slate-400">QR生成中...</span>
+        </div>
+        <div class="bg-slate-950/70 rounded-lg py-1 px-2 border border-white/10 flex items-center justify-between">
+          <span class="text-[10px] text-slate-400">ルームID</span>
+          <span id="roomCodeLarge" class="font-mono text-sm font-black tracking-widest text-cyan-300">----</span>
+        </div>
+        <p id="peerConnectionInfo" class="text-[10px] text-slate-300 leading-snug">
+          iPadでQRを読み取るか、4桁IDを入力して接続します。
+        </p>
+        <button id="btnCopyRoomLink" class="w-full py-1 px-2.5 rounded-lg bg-white/10 hover:bg-white/15 text-[10px] font-bold text-cyan-200 transition active:scale-95">
+          🔗 連携URLをコピー
+        </button>
+      </div>
+
+      <!-- 展開される管理者パネル（初期は折りたたみ） -->
+      <div id="adminPanelBody" class="hidden w-72 sm:w-80 max-h-[80vh] overflow-y-auto bg-slate-900/95 backdrop-blur-xl border border-amber-400/35 rounded-2xl p-3.5 shadow-2xl space-y-3 text-left transition-all">
+        <div class="flex items-center justify-between border-b border-white/10 pb-2">
+          <p class="text-xs font-black text-amber-200 flex items-center gap-1.5">
+            <span>🛡️</span>
+            <span>管理者パネル</span>
+          </p>
+          <div class="flex items-center gap-1">
+            <button id="btnLockAdmin" class="text-[10px] text-amber-300 hover:text-white px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-400/30">🔒 ロック</button>
+            <button id="btnCloseAdminBody" class="text-[10px] text-slate-400 hover:text-white px-1.5 py-0.5 rounded bg-white/5">✕ 閉じる</button>
+          </div>
+        </div>
+
+        <!-- 常に自動許可トグル -->
+        <label class="flex items-center justify-between gap-2 bg-slate-950/70 border border-white/10 px-3 py-2 rounded-xl cursor-pointer">
+          <div>
+            <span class="text-xs font-bold text-white block">常に自動許可する</span>
+            <span id="autoApproveHint" class="text-[10px] text-emerald-300 font-bold">現在ON：投稿された絵はすぐ自動で海へ泳ぎます</span>
+          </div>
+          <div class="relative inline-flex items-center shrink-0">
+            <input type="checkbox" id="autoApproveToggle" checked class="sr-only peer" />
+            <div class="w-10 h-5 bg-slate-700 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-emerald-500"></div>
+          </div>
+        </label>
+
+        <!-- 共食いモードトグル（管理者専用・初期OFF） -->
+        <label class="flex items-center justify-between gap-2 bg-slate-950/70 border border-rose-400/20 px-3 py-2 rounded-xl cursor-pointer">
+          <div>
+            <span class="text-xs font-bold text-white block">🦈 共食いモード（弱肉強食）</span>
+            <span id="cannibalismHint" class="text-[10px] text-slate-400">現在OFF：魚同士は食べ合いません</span>
+          </div>
+          <div class="relative inline-flex items-center shrink-0">
+            <input type="checkbox" id="cannibalismToggle" class="sr-only peer" />
+            <div class="w-10 h-5 bg-slate-700 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-rose-500"></div>
+          </div>
+        </label>
+
+        <!-- 水槽リセットボタン（管理者専用・誤操作防止2段階確認付き） -->
+        <div class="bg-slate-950/70 border border-rose-400/25 p-2.5 rounded-xl space-y-1.5">
+          <div class="flex items-center justify-between text-[11px] font-bold text-rose-200">
+            <span>🧹 水槽のリセット（管理者専用）</span>
+            <span class="text-[10px] text-slate-400">初期メンバー5匹に戻す</span>
+          </div>
+          <button id="btnAdminResetFish" type="button" class="w-full py-2 px-3 rounded-lg bg-rose-500/25 hover:bg-rose-500/40 border border-rose-400/45 text-rose-100 text-xs font-black transition flex items-center justify-center gap-1.5 active:scale-95">
+            <span>🧹</span>
+            <span id="adminResetBtnLabel">水槽を初期状態にリセットする</span>
+          </button>
+        </div>
+
+        <!-- 承認待ちキュー一覧 -->
+        <div class="space-y-1.5">
+          <div class="flex items-center justify-between text-[11px] font-bold text-slate-300">
+            <span>承認待ちの投稿</span>
+            <span id="pendingCountText" class="text-amber-300">0件</span>
+          </div>
+          <div id="pendingQueueList" class="max-h-40 overflow-y-auto space-y-2 pr-0.5">
+            <p class="text-[11px] text-slate-400 text-center py-3 bg-slate-950/40 rounded-xl border border-white/5">
+              現在、承認待ちの絵はありません
+            </p>
+          </div>
+        </div>
+
+        <!-- 管理者から画像を直接投稿して泳がせるセクション -->
+        <div class="space-y-2 pt-2 border-t border-white/10">
+          <div class="flex items-center justify-between text-[11px] font-bold text-slate-300">
+            <span>🖼️ 画像を投稿して泳がせる</span>
+            <span class="text-[10px] text-cyan-300">白背景自動透過</span>
+          </div>
+          <div class="bg-slate-950/75 border border-white/10 p-2.5 rounded-xl space-y-2">
+            <input id="adminUploadInput" type="file" accept="image/*" class="hidden" />
+            <button id="btnAdminSelectImage" type="button" class="w-full py-2 px-3 rounded-lg bg-white/10 hover:bg-white/15 border border-dashed border-cyan-300/40 text-cyan-100 text-xs font-bold transition flex items-center justify-center gap-1.5 active:scale-95">
+              <span>📁</span>
+              <span id="adminUploadFileName">画像ファイルを選択...</span>
+            </button>
+
+            <!-- 選択した画像のプレビュー -->
+            <div id="adminUploadPreviewWrap" class="hidden flex items-center justify-center bg-sky-900/50 border border-cyan-300/20 rounded-lg p-2 h-20">
+              <img id="adminUploadPreviewImg" src="" alt="プレビュー" class="max-h-full max-w-full object-contain" />
+            </div>
+
+            <div class="grid grid-cols-2 gap-1.5">
+              <input id="adminUploadName" type="text" maxlength="12" placeholder="なまえ（任意）" class="bg-slate-900 border border-white/15 rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-cyan-400" />
+              <select id="adminUploadSwimType" class="bg-slate-900 border border-white/15 rounded-lg px-2 py-1.5 text-xs text-white focus:outline-none focus:border-cyan-400">
+                <option value="fish">🐟 スイスイ</option>
+                <option value="jelly">🪼 ふわふわ</option>
+                <option value="glide">🐢 ゆったり</option>
+              </select>
+            </div>
+
+            <button id="btnAdminSubmitImage" type="button" class="w-full py-2 px-3 rounded-lg bg-gradient-to-r from-emerald-400 to-cyan-500 hover:from-emerald-300 hover:to-cyan-400 text-slate-950 text-xs font-black transition flex items-center justify-center gap-1.5 active:scale-95 shadow">
+              <span>🌊</span>
+              <span>海へ泳がせる！</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- 泳いでいる魚を1匹ずつ消すセクション -->
+        <div class="space-y-2 pt-2 border-t border-white/10">
+          <div class="flex items-center justify-between text-[11px] font-bold text-slate-300">
+            <span>泳いでいる魚（1匹ずつ削除）</span>
+            <span id="activeFishCountText" class="text-cyan-300">5匹</span>
+          </div>
+
+          <!-- 水槽画面を直接タップして1匹消すモードボタン -->
+          <button id="btnToggleTapDelete" class="w-full py-2 px-3 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/40 text-rose-100 text-xs font-bold transition flex items-center justify-center gap-1.5 active:scale-95">
+            <span>🎯</span>
+            <span id="tapDeleteLabel">水槽をタップして1匹消す: OFF</span>
+          </button>
+
+          <!-- 魚リスト（個別削除ボタン付き） -->
+          <div id="activeFishList" class="max-h-48 overflow-y-auto space-y-1.5 pr-0.5">
+            <!-- JSで動的生成 -->
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- UI非表示モード中の小さな復帰ボタン -->
+    <button id="btnShowHud" class="hidden fixed top-3 right-3 z-30 bg-slate-900/55 hover:bg-slate-900/85 backdrop-blur-md border border-white/20 px-3 py-1.5 rounded-full text-xs font-bold text-cyan-200 shadow-lg transition active:scale-95">
+      👁️ メニュー表示
+    </button>
+
+    <!-- 下部中央：操作ヒント ＆ モード切替ボタン -->
+    <div id="aquariumBottomBar" class="fixed bottom-4 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2.5 w-max max-w-[95vw]">
+      <div class="flex items-center gap-2 bg-slate-900/60 backdrop-blur-md border border-white/10 px-4 py-2.5 rounded-full text-xs text-cyan-100/90 shadow-lg">
+        <span>💡 水槽をタップするとエサをあげられます</span>
+      </div>
+
+      <button id="btnReturnToPad" type="button" class="hidden items-center gap-1.5 bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white text-xs sm:text-sm font-black px-4 py-2.5 rounded-full shadow-lg border border-cyan-200/40 transition active:scale-95">
+        <span>🖌️</span>
+        <span>お絵かきへ戻る</span>
+      </button>
+
+      <button id="btnBackToModeSelect" class="bg-slate-900/70 hover:bg-slate-800 backdrop-blur-md border border-white/15 text-slate-300 hover:text-white text-xs font-bold px-3.5 py-2.5 rounded-full shadow-lg transition active:scale-95" title="モード選択に戻る">
+        切替
+      </button>
+    </div>
+  </main>
+
+  <!-- =========================================================
+       2. iPadお絵かきスタジオ (DRAWING STUDIO)
+       ========================================================= -->
+  <section id="drawingStudio" class="fixed inset-0 z-30 hidden flex-col bg-slate-900/95 backdrop-blur-xl transition-transform duration-300">
+    <!-- 上部ヘッダーバー -->
+    <header class="flex items-center justify-between gap-2 px-3 py-2.5 sm:px-5 sm:py-3 bg-slate-950/80 border-b border-white/10 shrink-0">
+      <div class="flex items-center gap-2.5">
+        <button id="btnCloseStudio" class="flex items-center gap-1.5 bg-white/10 hover:bg-white/15 text-white px-3 py-2 rounded-xl text-xs sm:text-sm font-bold transition active:scale-95">
+          <span>←</span>
+          <span id="closeStudioLabel">モード切替</span>
+        </button>
+        <div>
+          <h2 class="text-sm sm:text-base font-black text-white flex items-center gap-1.5">
+            <span>🖌️ お絵かきパッド</span>
+          </h2>
+          <p id="padConnectionStatus" class="text-[11px] text-cyan-300">右上の「4桁ID」を入力して大画面の水槽と接続してください</p>
+        </div>
+      </div>
+
+      <!-- 2台連携用：水槽へ行くボタン ＆ 管理者画面ボタン ＆ ルームID -->
+      <div class="flex items-center gap-1.5 sm:gap-2">
+        <button id="btnGoToAquariumFromPad" type="button" class="flex items-center gap-1 bg-cyan-500/25 hover:bg-cyan-500/40 border border-cyan-300/40 text-cyan-100 text-xs font-bold px-2.5 py-1.5 rounded-xl transition active:scale-95" title="水槽画面に移動してエサやりや観賞ができます">
+          <span>🐠</span>
+          <span>水槽へ行く</span>
+        </button>
+
+        <button id="btnPadAdminModal" type="button" class="relative flex items-center gap-1.5 bg-amber-500/25 hover:bg-amber-500/40 border border-amber-300/40 text-amber-100 text-xs font-bold px-2.5 py-1.5 rounded-xl transition active:scale-95" title="iPadから水槽の管理者画面を開きます（パスワード: 0920）">
+          <span id="padAdminLockIcon">🔒</span>
+          <span>管理者</span>
+          <span id="padPendingBadge" class="hidden bg-rose-500 text-white text-[10px] font-black px-1.5 py-0.5 rounded-full">0</span>
+        </button>
+
+        <div class="flex items-center bg-slate-900 border border-white/15 rounded-xl px-2.5 py-1">
+          <span class="text-[11px] text-slate-400 mr-1.5 hidden sm:inline">送信先ID:</span>
+          <input id="targetRoomInput" type="text" maxlength="4" placeholder="4桁ID" class="w-14 sm:w-16 bg-transparent font-mono text-xs sm:text-sm font-bold text-cyan-300 uppercase focus:outline-none text-center" />
+          <button id="btnConnectRoom" class="ml-1 bg-cyan-500/25 hover:bg-cyan-500/40 text-cyan-200 text-[11px] font-bold px-2 py-1 rounded-lg transition">
+            接続
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- 中央メインエリア：左ツール / 中央キャンバス / 右オプション -->
+    <div class="flex-1 flex flex-col lg:flex-row items-center justify-center gap-3 p-3 sm:p-4 overflow-hidden">
+      
+      <!-- ツール＆カラーパレット（モバイル/iPad上部、PC左側） -->
+      <div class="w-full lg:w-64 flex flex-row lg:flex-col items-center lg:items-stretch justify-between gap-2.5 bg-slate-950/70 border border-white/10 p-2.5 sm:p-3.5 rounded-3xl shrink-0 overflow-x-auto">
+        
+        <!-- ブラシ種類 -->
+        <div class="flex lg:grid lg:grid-cols-3 gap-1.5 shrink-0">
+          <button data-tool="pen" class="tool-btn active flex flex-col items-center justify-center px-3 py-2 rounded-2xl bg-cyan-500 text-slate-950 font-black text-xs shadow transition">
+            <span class="text-base">🖍️</span>
+            <span>クレヨン</span>
+          </button>
+          <button data-tool="neon" class="tool-btn flex flex-col items-center justify-center px-3 py-2 rounded-2xl bg-white/5 hover:bg-white/10 text-slate-200 font-bold text-xs transition">
+            <span class="text-base">✨</span>
+            <span>ひかるペン</span>
+          </button>
+          <button data-tool="eraser" class="tool-btn flex flex-col items-center justify-center px-3 py-2 rounded-2xl bg-white/5 hover:bg-white/10 text-slate-200 font-bold text-xs transition">
+            <span class="text-base">🧽</span>
+            <span>けしゴム</span>
+          </button>
+        </div>
+
+        <!-- ペンの太さ -->
+        <div class="flex items-center gap-1.5 bg-slate-900/90 p-1.5 rounded-2xl border border-white/5 shrink-0">
+          <button data-size="6" class="size-btn flex-1 py-1.5 px-2.5 rounded-xl text-xs font-bold text-slate-300 hover:bg-white/10 transition flex items-center justify-center gap-1">
+            <span class="w-1.5 h-1.5 rounded-full bg-current"></span>細
+          </button>
+          <button data-size="14" class="size-btn active flex-1 py-1.5 px-2.5 rounded-xl text-xs font-bold bg-white/20 text-white transition flex items-center justify-center gap-1">
+            <span class="w-3 h-3 rounded-full bg-current"></span>中
+          </button>
+          <button data-size="26" class="size-btn flex-1 py-1.5 px-2.5 rounded-xl text-xs font-bold text-slate-300 hover:bg-white/10 transition flex items-center justify-center gap-1">
+            <span class="w-4 h-4 rounded-full bg-current"></span>太
+          </button>
+        </div>
+
+        <!-- カラーパレット -->
+        <div class="flex lg:grid lg:grid-cols-6 gap-1.5 items-center shrink-0">
+          <button data-color="#ff4d6d" class="pad-color w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-[#ff4d6d] ring-2 ring-white scale-110 transition-transform"></button>
+          <button data-color="#ff9e00" class="pad-color w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-[#ff9e00] hover:scale-110 transition-transform"></button>
+          <button data-color="#fee440" class="pad-color w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-[#fee440] hover:scale-110 transition-transform"></button>
+          <button data-color="#06d6a0" class="pad-color w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-[#06d6a0] hover:scale-110 transition-transform"></button>
+          <button data-color="#00bbf9" class="pad-color w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-[#00bbf9] hover:scale-110 transition-transform"></button>
+          <button data-color="#3a86ff" class="pad-color w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-[#3a86ff] hover:scale-110 transition-transform"></button>
+          <button data-color="#9b5de5" class="pad-color w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-[#9b5de5] hover:scale-110 transition-transform"></button>
+          <button data-color="#f15bb5" class="pad-color w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-[#f15bb5] hover:scale-110 transition-transform"></button>
+          <button data-color="#ffffff" class="pad-color w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-white hover:scale-110 transition-transform"></button>
+          <button data-color="#94a3b8" class="pad-color w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-[#94a3b8] hover:scale-110 transition-transform"></button>
+          <button data-color="#7f4f24" class="pad-color w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-[#7f4f24] hover:scale-110 transition-transform"></button>
+          <button data-color="#1e293b" class="pad-color w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-[#1e293b] border border-white/30 hover:scale-110 transition-transform"></button>
+        </div>
+
+        <!-- 1つ戻る / ぜんぶ消す -->
+        <div class="flex gap-1.5 shrink-0">
+          <button id="btnUndo" class="flex-1 py-2 px-3 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-bold text-slate-200 transition active:scale-95">
+            ↩ 1つ戻る
+          </button>
+          <button id="btnClearPad" class="flex-1 py-2 px-3 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 text-xs font-bold text-rose-200 transition active:scale-95">
+            🗑 消す
+          </button>
+        </div>
+      </div>
+
+      <!-- 中央：お絵かきキャンバスコンテナ -->
+      <div class="relative flex-1 w-full h-full max-w-3xl max-h-[52vh] lg:max-h-[75vh] bg-gradient-to-b from-sky-50 to-cyan-100 rounded-3xl shadow-2xl border-4 border-cyan-300/50 overflow-hidden flex items-center justify-center">
+        <!-- 下絵ガイド用背景レイヤー（保存画像には含まれない） -->
+        <canvas id="guideCanvas" class="absolute inset-0 w-full h-full pointer-events-none opacity-45"></canvas>
+        <!-- 実際の描画キャンバス（Apple Pencil 筆圧対応） -->
+        <canvas id="drawPadCanvas" class="drawing-surface relative w-full h-full cursor-crosshair"></canvas>
+
+        <!-- 右向きヒントバッジ -->
+        <div class="absolute top-2.5 left-3 pointer-events-none bg-slate-900/60 backdrop-blur-sm text-white text-[11px] font-bold px-3 py-1 rounded-full flex items-center gap-1.5">
+          <span>👉</span>
+          <span>右向きに描くと前に向かって泳ぎます</span>
+        </div>
+
+        <!-- 下絵ガイド切り替えピル -->
+        <div class="absolute bottom-2.5 left-3 right-3 flex items-center justify-between gap-2 pointer-events-none">
+          <div class="pointer-events-auto flex items-center gap-1 bg-slate-900/75 backdrop-blur-md p-1 rounded-2xl border border-white/15 overflow-x-auto max-w-full">
+            <span class="text-[10px] font-bold text-cyan-200 px-2 shrink-0">下絵ガイド:</span>
+            <button data-guide="none" class="guide-btn active px-2.5 py-1 rounded-xl text-[11px] font-bold bg-cyan-500 text-slate-950 shrink-0">なし</button>
+            <button data-guide="fish" class="guide-btn px-2.5 py-1 rounded-xl text-[11px] font-bold text-slate-200 hover:bg-white/10 shrink-0">🐟 さかな</button>
+            <button data-guide="jelly" class="guide-btn px-2.5 py-1 rounded-xl text-[11px] font-bold text-slate-200 hover:bg-white/10 shrink-0">🪼 クラゲ</button>
+            <button data-guide="turtle" class="guide-btn px-2.5 py-1 rounded-xl text-[11px] font-bold text-slate-200 hover:bg-white/10 shrink-0">🐢 カメ</button>
+            <button data-guide="whale" class="guide-btn px-2.5 py-1 rounded-xl text-[11px] font-bold text-slate-200 hover:bg-white/10 shrink-0">🐳 クジラ</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 右側（モバイル下部）：泳ぎかた設定 / 送信ボタン / 自分が投稿した魚一覧 -->
+      <div class="w-full lg:w-72 flex flex-col justify-between gap-2.5 bg-slate-950/70 border border-white/10 p-3 sm:p-4 rounded-3xl shrink-0 max-h-[34vh] lg:max-h-[75vh] overflow-y-auto">
+        <div class="grid grid-cols-2 lg:grid-cols-1 gap-2">
+          <!-- 泳ぎかた選択 -->
+          <div>
+            <label class="block text-xs font-bold text-cyan-200 mb-1">泳ぎかたのタイプ</label>
+            <div class="grid grid-cols-3 gap-1 bg-slate-900 p-1 rounded-2xl border border-white/10">
+              <button data-swim="fish" class="swim-btn active py-1.5 lg:py-2 px-1 rounded-xl text-[11px] font-black bg-cyan-500 text-slate-950 transition">
+                🐟 スイスイ
+              </button>
+              <button data-swim="jelly" class="swim-btn py-1.5 lg:py-2 px-1 rounded-xl text-[11px] font-bold text-slate-300 hover:bg-white/10 transition">
+                🪼 ふわふわ
+              </button>
+              <button data-swim="glide" class="swim-btn py-1.5 lg:py-2 px-1 rounded-xl text-[11px] font-bold text-slate-300 hover:bg-white/10 transition">
+                🐢 ゆったり
+              </button>
+            </div>
+          </div>
+
+          <!-- お名前入力（任意） -->
+          <div>
+            <label class="block text-xs font-bold text-cyan-200 mb-1">なまえ（任意）</label>
+            <input id="creatureNameInput" type="text" maxlength="12" placeholder="例：にじいろフィッシュ" class="w-full bg-slate-900 border border-white/15 rounded-xl px-3 py-1.5 lg:py-2 text-xs sm:text-sm text-white placeholder-slate-500 focus:outline-none focus:border-cyan-400" />
+          </div>
+        </div>
+
+        <!-- 海へはなつ！送信ボタン -->
+        <button id="btnSendToOcean" class="w-full py-3 lg:py-3.5 px-5 rounded-2xl bg-gradient-to-r from-emerald-400 via-cyan-500 to-blue-600 hover:from-emerald-300 hover:to-blue-500 text-slate-950 font-black text-sm sm:text-base shadow-[0_0_25px_rgba(6,182,212,0.45)] transition-all active:scale-95 flex items-center justify-center gap-2 shrink-0">
+          <span class="text-lg">🌊</span>
+          <span>海へ泳がせる！</span>
+        </button>
+
+        <!-- 自分が投稿した魚リスト（iPadから1匹ずつ削除可能） -->
+        <div class="space-y-1.5 pt-2 border-t border-white/10">
+          <div class="flex items-center justify-between text-[11px] font-bold text-slate-300">
+            <span>自分が送った生きもの</span>
+            <span id="mySentFishCount" class="text-cyan-300">0匹</span>
+          </div>
+          <div id="mySentFishList" class="max-h-32 lg:max-h-40 overflow-y-auto space-y-1.5 pr-0.5">
+            <p class="text-[11px] text-slate-400 text-center py-2.5 bg-slate-900/60 rounded-xl border border-white/5">
+              まだ送った生きものはありません
+            </p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- =========================================================
+       3. スタートアップ・モード選択モーダル
+       ========================================================= -->
+  <div id="modeModal" class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/85 backdrop-blur-xl">
+    <div class="max-w-xl w-full bg-slate-900/95 border border-cyan-300/25 rounded-3xl p-6 sm:p-8 shadow-2xl space-y-6 text-center">
+      <div class="space-y-2">
+        <div class="inline-flex items-center gap-2 bg-cyan-500/15 border border-cyan-400/30 px-3.5 py-1 rounded-full text-xs font-bold text-cyan-300">
+          <span>🐠 iPad × 大画面インタラクティブ水族館</span>
+        </div>
+        <h2 class="text-2xl sm:text-4xl font-black text-white tracking-tight">
+          お絵かき多北リウムへようこそ！
+        </h2>
+        <p class="text-xs sm:text-sm text-slate-300 max-w-lg mx-auto leading-relaxed">
+          Apple Pencilや指で描いた海の生きものが、命を吹き込まれて水槽の中をスイスイ泳ぎ回ります。使い方に合わせてモードを選んでください。
+        </p>
+      </div>
+
+      <!-- 2つのモードカード -->
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 text-left">
+        <!-- モード1: 大画面・水槽スクリーン -->
+        <button id="btnModeAquarium" class="group flex flex-col justify-between p-5 rounded-2xl bg-gradient-to-b from-cyan-500/20 to-blue-600/10 hover:from-cyan-500/30 hover:to-blue-600/20 border-2 border-cyan-400/60 transition-all active:scale-98">
+          <div class="space-y-2">
+            <span class="text-3xl block">🖥️</span>
+            <h3 class="text-base font-black text-white">大画面・水槽にする</h3>
+            <p class="text-xs text-slate-300 leading-relaxed">
+              プロジェクターやモニター用。QRコードを表示し、iPadから送られた絵を泳がせます。
+            </p>
+          </div>
+          <span class="mt-4 inline-block text-xs font-bold text-emerald-300 group-hover:translate-x-1 transition-transform">水槽を開く →</span>
+        </button>
+
+        <!-- モード2: iPadお絵かきパッド -->
+        <button id="btnModePad" class="group flex flex-col justify-between p-5 rounded-2xl bg-white/5 hover:bg-white/10 border border-white/15 hover:border-amber-400/50 transition-all active:scale-98">
+          <div class="space-y-2">
+            <span class="text-3xl block">📱</span>
+            <h3 class="text-base font-black text-white">iPadお絵かき専用</h3>
+            <p class="text-xs text-slate-300 leading-relaxed">
+              大画面の水槽に絵を送るためのiPad専用キャンバスを開きます。
+            </p>
+          </div>
+          <span class="mt-4 inline-block text-xs font-bold text-amber-300 group-hover:translate-x-1 transition-transform">パッドを開く →</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- =========================================================
+       4. 管理者パスワード認証モーダル (パスワード: 0920)
+       ========================================================= -->
+  <div id="adminAuthModal" class="fixed inset-0 z-50 hidden items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md">
+    <div class="max-w-xs w-full bg-slate-900 border border-amber-400/40 rounded-3xl p-5 shadow-2xl space-y-4 text-center">
+      <div class="space-y-1">
+        <span class="text-2xl block">🔐</span>
+        <h3 class="text-base font-black text-white">管理者認証</h3>
+        <p id="adminAuthDesc" class="text-xs text-slate-300">管理者画面を開くには4桁のパスワードを入力してください</p>
+      </div>
+      <div class="space-y-2">
+        <input id="adminPasswordInput" type="password" inputmode="numeric" maxlength="4" placeholder="••••" class="w-full bg-slate-950 border border-white/20 focus:border-amber-400 rounded-xl px-4 py-2.5 text-center font-mono text-xl font-black tracking-[0.4em] text-amber-300 focus:outline-none" />
+        <p id="adminAuthError" class="hidden text-[11px] font-bold text-rose-400">パスワードが違います</p>
+      </div>
+      <div class="grid grid-cols-2 gap-2">
+        <button id="btnCancelAdminAuth" class="py-2 px-3 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-bold text-slate-300 transition">
+          キャンセル
+        </button>
+        <button id="btnSubmitAdminAuth" class="py-2 px-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-xs font-black text-slate-950 transition">
+          解除する
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- =========================================================
+       5. iPadリモート管理者モーダル（iPadから大画面水槽を遠隔管理）
+       ========================================================= -->
+  <div id="padRemoteAdminModal" class="fixed inset-0 z-40 hidden items-center justify-center p-3 sm:p-4 bg-slate-950/85 backdrop-blur-xl">
+    <div class="w-full max-w-md max-h-[88dvh] flex flex-col bg-slate-900 border border-amber-400/40 rounded-3xl shadow-2xl overflow-hidden">
+      <!-- ヘッダー -->
+      <div class="flex items-center justify-between px-4 py-3 bg-slate-950/80 border-b border-white/10 shrink-0">
+        <div class="flex items-center gap-2">
+          <span class="text-lg">🛡️</span>
+          <div>
+            <h3 class="text-sm font-black text-amber-200">iPad 管理者画面</h3>
+            <p id="padAdminConnHint" class="text-[10px] text-slate-400">大画面水槽を遠隔で管理できます</p>
+          </div>
+        </div>
+        <div class="flex items-center gap-1.5">
+          <button id="btnPadLockAdmin" type="button" class="text-[11px] text-amber-300 hover:text-white px-2 py-1 rounded-lg bg-amber-500/20 border border-amber-400/30 font-bold">
+            🔒 ロック
+          </button>
+          <button id="btnClosePadAdminModal" type="button" class="text-xs text-slate-300 hover:text-white px-2.5 py-1 rounded-lg bg-white/10 font-bold">
+            ✕ 閉じる
+          </button>
+        </div>
+      </div>
+
+      <!-- 本体スクロール領域 -->
+      <div class="flex-1 overflow-y-auto p-4 space-y-3.5 text-left">
+        <!-- 常に自動許可トグル -->
+        <label class="flex items-center justify-between gap-2 bg-slate-950/75 border border-white/10 px-3.5 py-2.5 rounded-2xl cursor-pointer">
+          <div>
+            <span class="text-xs font-bold text-white block">常に自動許可する</span>
+            <span id="padAutoApproveHint" class="text-[10px] text-emerald-300 font-bold">現在ON：投稿された絵はすぐ自動で海へ泳ぎます</span>
+          </div>
+          <div class="relative inline-flex items-center shrink-0">
+            <input type="checkbox" id="padAutoApproveToggle" checked class="sr-only peer" />
+            <div class="w-10 h-5 bg-slate-700 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-emerald-500"></div>
+          </div>
+        </label>
+
+        <!-- 共食いモードトグル（iPad管理者専用・初期OFF） -->
+        <label class="flex items-center justify-between gap-2 bg-slate-950/75 border border-rose-400/20 px-3.5 py-2.5 rounded-2xl cursor-pointer">
+          <div>
+            <span class="text-xs font-bold text-white block">🦈 共食いモード（弱肉強食）</span>
+            <span id="padCannibalismHint" class="text-[10px] text-slate-400">現在OFF：魚同士は食べ合いません</span>
+          </div>
+          <div class="relative inline-flex items-center shrink-0">
+            <input type="checkbox" id="padCannibalismToggle" class="sr-only peer" />
+            <div class="w-10 h-5 bg-slate-700 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-rose-500"></div>
+          </div>
+        </label>
+
+        <!-- 水槽リセットボタン（iPad管理者専用・誤操作防止2段階確認付き） -->
+        <div class="bg-slate-950/75 border border-rose-400/25 p-3 rounded-2xl space-y-1.5">
+          <div class="flex items-center justify-between text-[11px] font-bold text-rose-200">
+            <span>🧹 水槽のリセット（管理者専用）</span>
+            <span class="text-[10px] text-slate-400">初期メンバー5匹に戻す</span>
+          </div>
+          <button id="btnPadAdminResetFish" type="button" class="w-full py-2.5 px-3 rounded-xl bg-rose-500/25 hover:bg-rose-500/40 border border-rose-400/45 text-rose-100 text-xs font-black transition flex items-center justify-center gap-1.5 active:scale-95">
+            <span>🧹</span>
+            <span id="padAdminResetBtnLabel">水槽を初期状態にリセットする</span>
+          </button>
+        </div>
+
+        <!-- 承認待ちキュー一覧 -->
+        <div class="space-y-1.5">
+          <div class="flex items-center justify-between text-[11px] font-bold text-slate-300">
+            <span>承認待ちの投稿</span>
+            <span id="padPendingCountText" class="text-amber-300">0件</span>
+          </div>
+          <div id="padPendingQueueList" class="max-h-40 overflow-y-auto space-y-2 pr-0.5">
+            <p class="text-[11px] text-slate-400 text-center py-3 bg-slate-950/40 rounded-xl border border-white/5">
+              現在、承認待ちの絵はありません
+            </p>
+          </div>
+        </div>
+
+        <!-- 泳いでいる魚を1匹ずつ削除 -->
+        <div class="space-y-1.5 pt-2 border-t border-white/10">
+          <div class="flex items-center justify-between text-[11px] font-bold text-slate-300">
+            <span>大水槽を泳いでいる魚（1匹ずつ削除）</span>
+            <span id="padRemoteFishCountText" class="text-cyan-300">0匹</span>
+          </div>
+          <div id="padRemoteFishList" class="max-h-44 overflow-y-auto space-y-1.5 pr-0.5">
+            <p class="text-[11px] text-slate-400 text-center py-3 bg-slate-950/40 rounded-xl border border-white/5">
+              大画面と接続すると泳いでいる魚が表示されます
+            </p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- トースト通知 -->
+  <div id="toast" class="fixed top-16 left-1/2 -translate-x-1/2 z-50 pointer-events-none opacity-0 transition-all duration-300 -translate-y-2">
+    <div class="bg-slate-900/95 border border-cyan-400/50 text-white px-5 py-2.5 rounded-full shadow-2xl text-xs sm:text-sm font-bold flex items-center gap-2 backdrop-blur-md">
+      <span>🌊</span>
+      <span id="toastText">メッセージ</span>
+    </div>
+  </div>
+
+  <script>
+    /**
+     * お絵かき多北リウム (Interactive Digital Aquarium)
+     * - Apple Pencil / タッチ筆圧対応お絵かきキャンバス
+     * - 管理者承認フロー＆1匹ずつ個別削除＆リセットボタン（パスワード: 0920）
+     * - 接続したiPadから「自分が送った魚の削除」「管理者画面の遠隔操作」が可能
+     * - 初期メンバー5匹（クマノミくん・ぷかぷかクラゲ・アオウミガメ・ぶつみん・問いフクロウ）
+     * - Firebase Realtime Database + BroadcastChannel による全回線リアルタイム連携
+     */
+
+    const ADMIN_PASSWORD = '0920';
+
+    // =========================================================
+    // 1. サウンドエフェクト (Web Audio API 合成音)
+    // =========================================================
+    const SoundFX = {
+      enabled: true,
+      ctx: null,
+      ensureContext() {
+        if (!this.ctx) {
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          if (AudioCtx) this.ctx = new AudioCtx();
+        }
+        if (this.ctx && this.ctx.state === 'suspended') {
+          this.ctx.resume();
+        }
+      },
+      playBubbleSplash() {
+        if (!this.enabled) return;
+        this.ensureContext();
+        if (!this.ctx) return;
+
+        const now = this.ctx.currentTime;
+        [0, 0.09, 0.19].forEach((offset, idx) => {
+          const osc = this.ctx.createOscillator();
+          const gain = this.ctx.createGain();
+          osc.type = 'sine';
+          const baseFreq = 320 + idx * 140;
+          osc.frequency.setValueAtTime(baseFreq, now + offset);
+          osc.frequency.exponentialRampToValueAtTime(baseFreq * 1.9, now + offset + 0.12);
+
+          gain.gain.setValueAtTime(0.001, now + offset);
+          gain.gain.linearRampToValueAtTime(0.16, now + offset + 0.02);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.15);
+
+          osc.connect(gain);
+          gain.connect(this.ctx.destination);
+          osc.start(now + offset);
+          osc.stop(now + offset + 0.16);
+        });
+      },
+      playFeedDrop() {
+        if (!this.enabled) return;
+        this.ensureContext();
+        if (!this.ctx) return;
+        const now = this.ctx.currentTime;
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(520, now);
+        osc.frequency.exponentialRampToValueAtTime(240, now + 0.1);
+        gain.gain.setValueAtTime(0.1, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+        osc.connect(gain);
+        gain.connect(this.ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.13);
+      }
+    };
+
+    // =========================================================
+    // 2. アプリ状態管理
+    // =========================================================
+    const clientId = 'pad-' + Math.random().toString(36).slice(2, 8);
+
+    const appState = {
+      mode: 'aquarium',
+      roomCode: '',
+      connectedRoomCode: '',
+      deepSeaMode: false,
+      camInteractEnabled: false,
+      adminUnlocked: false,
+      pendingAdminAction: 'aquarium_panel',
+      autoApprove: true,
+      cannibalismEnabled: false,
+      tapDeleteMode: false,
+      pendingSubmissions: [],
+      remoteFishList: [],
+      mySentCreatures: [],
+      creatures: [],
+      foods: [],
+      bubbles: [],
+      ripples: [],
+      seaweeds: [],
+      handAttractor: null
+    };
+
+    // トースト表示
+    let toastTimeout = null;
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      document.getElementById('toastText').textContent = msg;
+      el.classList.remove('opacity-0', '-translate-y-2');
+      el.classList.add('opacity-100', 'translate-y-0');
+      clearTimeout(toastTimeout);
+      toastTimeout = setTimeout(() => {
+        el.classList.remove('opacity-100', 'translate-y-0');
+        el.classList.add('opacity-0', '-translate-y-2');
+      }, 2800);
+    }
+
+    // =========================================================
+    // 3. 2台連携・通信エンジン (Firebase Realtime Database + BroadcastChannel)
+    // =========================================================
+    const FIREBASE_DB_URL = 'https://oekaki-takitarium-default-rtdb.firebaseio.com';
+    let clientConnection = { open: false };
+    let fbPollTimer = null;
+    let fbSeenKeys = new Set();
+    let fbFirstPollDone = false;
+    let fbLastStateTimestamp = 0;
+    const bc = ('BroadcastChannel' in window) ? new BroadcastChannel('oekaki_takita_sync') : null;
+
+    function getFirebaseRoomPath(roomCode, subPath = '') {
+      const clean = (roomCode || '').trim().toUpperCase();
+      return `${FIREBASE_DB_URL}/rooms/${clean}${subPath}.json`;
+    }
+
+    async function fbFetch(url, options = {}) {
+      try {
+        const res = await fetch(url, options);
+        if (!res.ok) return null;
+        return await res.json();
+      } catch (e) {
+        return null;
+      }
+    }
+
+    function broadcastToPeers(message, targetConn = null) {
+      if (bc) {
+        bc.postMessage(message);
+      }
+
+      const activeRoom = appState.mode === 'aquarium' ? appState.roomCode : appState.connectedRoomCode;
+      if (!activeRoom || activeRoom.length !== 4) return;
+
+      if (message.type === 'ADMIN_STATE_SYNC' && appState.mode === 'aquarium') {
+        const payload = {
+          ...message,
+          updatedAt: Date.now()
+        };
+        fbFetch(getFirebaseRoomPath(activeRoom, '/state'), {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        return;
+      }
+
+      const eventPayload = {
+        ...message,
+        senderClientId: clientId,
+        createdAt: Date.now()
+      };
+      fbFetch(getFirebaseRoomPath(activeRoom, '/events'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(eventPayload)
+      });
+    }
+
+    function applyAutoApproveState(enabled) {
+      appState.autoApprove = Boolean(enabled);
+      const t1 = document.getElementById('autoApproveToggle');
+      const t2 = document.getElementById('padAutoApproveToggle');
+      if (t1) t1.checked = appState.autoApprove;
+      if (t2) t2.checked = appState.autoApprove;
+
+      const h1 = document.getElementById('autoApproveHint');
+      const h2 = document.getElementById('padAutoApproveHint');
+      const text = appState.autoApprove
+        ? '現在ON：投稿された絵はすぐ自動で海へ泳ぎます'
+        : '現在OFF：管理者が許可した絵だけ泳ぎます';
+      const cls = appState.autoApprove
+        ? 'text-[10px] text-emerald-300 font-bold'
+        : 'text-[10px] text-amber-300/90';
+
+      if (h1) { h1.textContent = text; h1.className = cls; }
+      if (h2) { h2.textContent = text; h2.className = cls; }
+    }
+
+    function applyCannibalismState(enabled) {
+      appState.cannibalismEnabled = Boolean(enabled);
+      const t1 = document.getElementById('cannibalismToggle');
+      const t2 = document.getElementById('padCannibalismToggle');
+      if (t1) t1.checked = appState.cannibalismEnabled;
+      if (t2) t2.checked = appState.cannibalismEnabled;
+
+      const h1 = document.getElementById('cannibalismHint');
+      const h2 = document.getElementById('padCannibalismHint');
+      const text = appState.cannibalismEnabled
+        ? '現在ON：大きな魚が小さな魚を食べます（3匹以下で停止）'
+        : '現在OFF：魚同士は食べ合いません';
+      const cls = appState.cannibalismEnabled
+        ? 'text-[10px] text-rose-300 font-bold'
+        : 'text-[10px] text-slate-400';
+
+      if (h1) { h1.textContent = text; h1.className = cls; }
+      if (h2) { h2.textContent = text; h2.className = cls; }
+    }
+
+    function syncAdminStateToPeers(targetConn = null) {
+      if (appState.mode !== 'aquarium') return;
+      const activeCreatures = appState.creatures.map(c => ({
+        id: c.id,
+        name: c.name || '',
+        swimType: c.swimType || 'fish',
+        imageData: c.dataURL || (c.img ? c.img.src : '')
+      }));
+      broadcastToPeers({
+        type: 'ADMIN_STATE_SYNC',
+        autoApprove: appState.autoApprove,
+        cannibalismEnabled: appState.cannibalismEnabled,
+        pendingSubmissions: appState.pendingSubmissions,
+        activeCreatures
+      }, targetConn);
+    }
+
+    function syncPadAquariumCreatures(activeCreatures) {
+      if (appState.mode !== 'pad' || !Array.isArray(activeCreatures)) return;
+
+      const remoteIds = new Set(activeCreatures.map(c => c.id));
+      appState.creatures = appState.creatures.filter(c => remoteIds.has(c.id));
+
+      const localIds = new Set(appState.creatures.map(c => c.id));
+      activeCreatures.forEach(rc => {
+        if (!localIds.has(rc.id) && rc.imageData) {
+          spawnCreatureFromDataURL(rc.imageData, rc.swimType || 'fish', rc.name || '', false, null, rc.id);
+        }
+      });
+
+      document.getElementById('fishCountLabel').textContent = `泳いでいる生きもの: ${activeCreatures.length}匹`;
+    }
+
+    function resetAquariumState(notifyPeers = true) {
+      appState.creatures = [];
+      appState.foods = [];
+      createSampleCreatures();
+      showToast('水槽を初期状態にリセットしました');
+      if (notifyPeers) {
+        broadcastToPeers({ type: 'AQUARIUM_RESET_DONE' });
+        setTimeout(() => syncAdminStateToPeers(), 250);
+      }
+    }
+
+    function handleIncomingSyncMessage(data, conn = null) {
+      if (!data || !data.type) return;
+
+      if (data.type === 'NEW_CREATURE') {
+        receiveCreatureData(data.payload);
+      } else if (data.type === 'DELETE_CREATURE') {
+        if (appState.mode === 'aquarium') {
+          const removed = removeCreatureById(data.creatureId, false, true);
+          if (removed) {
+            broadcastToPeers({ type: 'CREATURE_REMOVED', creatureId: data.creatureId });
+            syncAdminStateToPeers();
+          }
+        }
+      } else if (data.type === 'CREATURE_REMOVED') {
+        removeMySentCreatureById(data.creatureId, false);
+        appState.remoteFishList = appState.remoteFishList.filter(c => c.id !== data.creatureId);
+        if (appState.mode === 'pad') {
+          appState.creatures = appState.creatures.filter(c => c.id !== data.creatureId);
+          document.getElementById('fishCountLabel').textContent = `泳いでいる生きもの: ${appState.creatures.length}匹`;
+        }
+        renderPadRemoteAdminModal();
+      } else if (data.type === 'RESET_AQUARIUM') {
+        if (appState.mode === 'aquarium') {
+          resetAquariumState(true);
+        } else {
+          appState.mySentCreatures = [];
+          renderMySentFishList();
+        }
+      } else if (data.type === 'AQUARIUM_RESET_DONE') {
+        appState.mySentCreatures = [];
+        renderMySentFishList();
+        if (appState.mode === 'pad') {
+          appState.creatures = [];
+          createSampleCreatures();
+          broadcastToPeers({ type: 'REQUEST_SYNC' });
+        }
+      } else if (data.type === 'REQUEST_SYNC') {
+        if (appState.mode === 'aquarium') {
+          syncAdminStateToPeers(conn);
+        }
+      } else if (data.type === 'ADMIN_STATE_SYNC') {
+        if (typeof data.autoApprove !== 'undefined') applyAutoApproveState(data.autoApprove);
+        if (typeof data.cannibalismEnabled !== 'undefined') applyCannibalismState(data.cannibalismEnabled);
+        if (Array.isArray(data.pendingSubmissions)) {
+          appState.pendingSubmissions = data.pendingSubmissions;
+        }
+        if (Array.isArray(data.activeCreatures)) {
+          appState.remoteFishList = data.activeCreatures;
+          syncPadAquariumCreatures(data.activeCreatures);
+        }
+        renderPendingQueue();
+        renderPadRemoteAdminModal();
+      } else if (data.type === 'ADMIN_SET_AUTO_APPROVE') {
+        if (appState.mode === 'aquarium') {
+          applyAutoApproveState(data.enabled);
+          if (appState.autoApprove && appState.pendingSubmissions.length > 0) {
+            const queued = [...appState.pendingSubmissions];
+            appState.pendingSubmissions = [];
+            renderPendingQueue();
+            queued.forEach(item => approveAndReleaseCreature(item));
+          }
+          syncAdminStateToPeers();
+        }
+      } else if (data.type === 'ADMIN_SET_CANNIBALISM') {
+        if (appState.mode === 'aquarium') {
+          applyCannibalismState(data.enabled);
+          syncAdminStateToPeers();
+          showToast(appState.cannibalismEnabled ? '🦈 共食いモードがONになりました' : '共食いモードをOFFにしました');
+        }
+      } else if (data.type === 'ADMIN_APPROVE_SUBMISSION') {
+        if (appState.mode === 'aquarium') {
+          const item = appState.pendingSubmissions.find(s => s.id === data.submissionId);
+          if (item) {
+            appState.pendingSubmissions = appState.pendingSubmissions.filter(s => s.id !== data.submissionId);
+            renderPendingQueue();
+            approveAndReleaseCreature(item);
+            syncAdminStateToPeers();
+          }
+        }
+      } else if (data.type === 'ADMIN_REJECT_SUBMISSION') {
+        if (appState.mode === 'aquarium') {
+          const item = appState.pendingSubmissions.find(s => s.id === data.submissionId);
+          appState.pendingSubmissions = appState.pendingSubmissions.filter(s => s.id !== data.submissionId);
+          renderPendingQueue();
+          if (item && item.creatureId) {
+            broadcastToPeers({ type: 'CREATURE_REMOVED', creatureId: item.creatureId });
+          }
+          syncAdminStateToPeers();
+        }
+      } else if (data.type === 'DROP_FOOD') {
+        if (typeof data.normX === 'number' && typeof data.normY === 'number') {
+          dropFoodAtNormalized(data.normX, data.normY, false);
+        }
+      } else if (data.type === 'PING') {
+        if (conn && conn.open) conn.send({ type: 'PONG' });
+      }
+    }
+
+    if (bc) {
+      bc.onmessage = (event) => {
+        handleIncomingSyncMessage(event.data, null);
+      };
+    }
+
+    function generateRoomCode() {
+      const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+      let code = '';
+      for (let i = 0; i < 4; i++) {
+        code += chars[Math.floor(Math.random() * chars.length)];
+      }
+      return code;
+    }
+
+    function initAquariumHost() {
+      if (!appState.roomCode) {
+        appState.roomCode = generateRoomCode();
+      }
+      document.getElementById('roomCodeDisplay').textContent = appState.roomCode;
+      document.getElementById('roomCodeLarge').textContent = appState.roomCode;
+
+      const qrBox = document.getElementById('qrCodeBox');
+      const infoEl = document.getElementById('peerConnectionInfo');
+      qrBox.innerHTML = '';
+
+      if (fbPollTimer) {
+        clearInterval(fbPollTimer);
+        fbPollTimer = null;
+      }
+      fbSeenKeys.clear();
+      fbFirstPollDone = false;
+
+      const isSandboxed = window.location.protocol === 'blob:' ||
+                          window.location.protocol === 'data:' ||
+                          window.location.origin === 'null' ||
+                          !window.location.hostname;
+
+      if (isSandboxed) {
+        qrBox.innerHTML = `
+          <div class="p-1.5 text-center space-y-0.5">
+            <span class="text-base block">⚠️</span>
+            <p class="text-[9px] font-bold text-slate-800 leading-tight">プレビュー表示中</p>
+            <p class="text-[8px] text-slate-600 leading-tight">GitHub等で公開するとQRが出ます</p>
+          </div>
+        `;
+        infoEl.textContent = '同ブラウザの別タブ・クラウド同期有効';
+        document.getElementById('peerStatusDot').className = 'w-2 h-2 rounded-full bg-emerald-400 animate-pulse';
+      } else {
+        const shareUrl = `${window.location.origin}${window.location.pathname}?room=${appState.roomCode}`;
+        if (typeof QRCode !== 'undefined') {
+          new QRCode(qrBox, {
+            text: shareUrl,
+            width: 96,
+            height: 96,
+            colorDark: '#0f172a',
+            colorLight: '#ffffff',
+            correctLevel: QRCode.CorrectLevel.M
+          });
+        }
+        document.getElementById('peerStatusDot').className = 'w-2 h-2 rounded-full bg-emerald-400 animate-pulse';
+        infoEl.textContent = 'どのWi-Fi・4G/5G回線からもQRで即接続できます！';
+      }
+
+      // 初期ルーム状態をFirebaseに登録
+      syncAdminStateToPeers();
+
+      // Firebaseのイベントキューを定期監視（約0.8秒間隔）
+      const pollHostEvents = async () => {
+        if (appState.mode !== 'aquarium' || !appState.roomCode) return;
+        const events = await fbFetch(getFirebaseRoomPath(appState.roomCode, '/events'));
+        if (!events || typeof events !== 'object') {
+          fbFirstPollDone = true;
+          return;
+        }
+
+        const keys = Object.keys(events);
+        for (const key of keys) {
+          if (fbSeenKeys.has(key)) continue;
+          fbSeenKeys.add(key);
+          const ev = events[key];
+          if (!ev || ev.senderClientId === clientId) continue;
+
+          if (fbFirstPollDone) {
+            handleIncomingSyncMessage(ev, null);
+          }
+          // 処理済みイベントはFirebaseから削除して容量を節約
+          fbFetch(getFirebaseRoomPath(appState.roomCode, `/events/${key}`), {
+            method: 'DELETE'
+          });
+        }
+        fbFirstPollDone = true;
+      };
+
+      pollHostEvents();
+      fbPollTimer = setInterval(pollHostEvents, 800);
+    }
+
+    function connectToAquariumRoom(targetCode, isAutoRetry = false) {
+      const cleanCode = (targetCode || '').trim().toUpperCase();
+      if (cleanCode.length !== 4) {
+        if (!isAutoRetry) showToast('4桁のルームIDを入力してください');
+        return;
+      }
+
+      appState.connectedRoomCode = cleanCode;
+      document.getElementById('targetRoomInput').value = cleanCode;
+      const statusEl = document.getElementById('padConnectionStatus');
+      if (!isAutoRetry) {
+        statusEl.textContent = `⏳ ルーム [${cleanCode}] に接続中...`;
+      }
+
+      if (fbPollTimer) {
+        clearInterval(fbPollTimer);
+        fbPollTimer = null;
+      }
+      fbSeenKeys.clear();
+      fbFirstPollDone = false;
+      fbLastStateTimestamp = 0;
+
+      if (bc) {
+        bc.postMessage({ type: 'REQUEST_SYNC' });
+      }
+
+      const pollClientSync = async () => {
+        if (appState.mode !== 'pad' || appState.connectedRoomCode !== cleanCode) return;
+
+        // 1. 大画面水槽の最新状態を取得
+        const stateData = await fbFetch(getFirebaseRoomPath(cleanCode, '/state'));
+        if (stateData && typeof stateData === 'object') {
+          if (!clientConnection.open) {
+            clientConnection.open = true;
+            statusEl.textContent = `✅ 大画面水槽 [${cleanCode}] とクラウド接続完了！`;
+            if (!isAutoRetry) {
+              showToast(`大画面水槽 [${cleanCode}] に接続しました！`);
+            }
+            renderPadRemoteAdminModal();
+          }
+          if (stateData.updatedAt && stateData.updatedAt !== fbLastStateTimestamp) {
+            fbLastStateTimestamp = stateData.updatedAt;
+            handleIncomingSyncMessage(stateData, null);
+          }
+        } else if (!clientConnection.open) {
+          statusEl.textContent = `⏳ 大画面水槽 [${cleanCode}] を探しています...`;
+        }
+
+        // 2. 削除通知やリセット通知などのイベントを取得
+        const events = await fbFetch(getFirebaseRoomPath(cleanCode, '/events'));
+        if (events && typeof events === 'object') {
+          const keys = Object.keys(events);
+          for (const key of keys) {
+            if (fbSeenKeys.has(key)) continue;
+            fbSeenKeys.add(key);
+            const ev = events[key];
+            if (!ev || ev.senderClientId === clientId) continue;
+
+            if (fbFirstPollDone && (ev.type === 'CREATURE_REMOVED' || ev.type === 'AQUARIUM_RESET_DONE' || ev.type === 'DROP_FOOD')) {
+              handleIncomingSyncMessage(ev, null);
+            }
+          }
+        }
+        fbFirstPollDone = true;
+      };
+
+      pollClientSync();
+      fbPollTimer = setInterval(pollClientSync, 1000);
+    }
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && appState.mode === 'pad' && appState.connectedRoomCode) {
+        connectToAquariumRoom(appState.connectedRoomCode, true);
+      }
+    });
+
+    function receiveCreatureData(payload) {
+      if (!payload || !payload.imageData) return;
+
+      if (appState.autoApprove) {
+        approveAndReleaseCreature(payload);
+        syncAdminStateToPeers();
+      } else {
+        const submission = {
+          id: 'sub-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
+          creatureId: payload.creatureId || ('c-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6)),
+          senderId: payload.senderId || '',
+          imageData: payload.imageData,
+          swimType: payload.swimType || 'fish',
+          name: payload.name || '',
+          timestamp: new Date().toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+        };
+        appState.pendingSubmissions.push(submission);
+        renderPendingQueue();
+        syncAdminStateToPeers();
+        SoundFX.playFeedDrop();
+        const label = submission.name ? `「${submission.name}」` : '新しいイラスト';
+        showToast(`🛡️ ${label}が届きました！管理者画面で許可してください`);
+      }
+    }
+
+    function approveAndReleaseCreature(payload) {
+      spawnCreatureFromDataURL(
+        payload.imageData,
+        payload.swimType || 'fish',
+        payload.name || '',
+        true,
+        null,
+        payload.creatureId || null
+      );
+      SoundFX.playBubbleSplash();
+      const label = payload.name ? `「${payload.name}」` : '新しい生きもの';
+      showToast(`${label}が海へ飛び込みました！`);
+    }
+
+    // =========================================================
+    // 4. 管理者キュー & 魚の1匹ずつ削除機能（水槽＆iPad両方）
+    // =========================================================
+    function removeCreatureById(creatureId, notifyPeers = true, silentToast = false) {
+      const target = appState.creatures.find(c => c.id === creatureId);
+      if (!target) return false;
+
+      appState.ripples.push({ x: target.x, y: target.y, r: 10, alpha: 0.9 });
+      for (let i = 0; i < 12; i++) {
+        appState.bubbles.push({
+          x: target.x + (Math.random() - 0.5) * 40,
+          y: target.y + (Math.random() - 0.5) * 30,
+          r: 2.5 + Math.random() * 4.5,
+          speed: 1.4 + Math.random() * 1.8,
+          wobble: Math.random() * Math.PI * 2
+        });
+      }
+
+      appState.creatures = appState.creatures.filter(c => c.id !== creatureId);
+      updateFishCountLabel();
+      SoundFX.playFeedDrop();
+      if (!silentToast) {
+        const label = target.name ? `「${target.name}」` : '選択した魚';
+        showToast(`🗑️ ${label}を1匹消しました`);
+      }
+      if (notifyPeers) {
+        broadcastToPeers({ type: 'CREATURE_REMOVED', creatureId });
+        syncAdminStateToPeers();
+      }
+      return true;
+    }
+
+    function removeMySentCreatureById(creatureId, sendDeleteCommand = true) {
+      const target = appState.mySentCreatures.find(item => item.creatureId === creatureId);
+      appState.mySentCreatures = appState.mySentCreatures.filter(item => item.creatureId !== creatureId);
+      renderMySentFishList();
+
+      if (sendDeleteCommand) {
+        broadcastToPeers({ type: 'DELETE_CREATURE', creatureId });
+        SoundFX.playFeedDrop();
+        const label = target && target.name ? `「${target.name}」` : '送った生きもの';
+        showToast(`🗑️ ${label}を消すよう送信しました`);
+      }
+    }
+
+    function renderMySentFishList() {
+      const listEl = document.getElementById('mySentFishList');
+      const countEl = document.getElementById('mySentFishCount');
+      if (!listEl || !countEl) return;
+
+      countEl.textContent = `${appState.mySentCreatures.length}匹`;
+
+      if (appState.mySentCreatures.length === 0) {
+        listEl.innerHTML = `
+          <p class="text-[11px] text-slate-400 text-center py-2.5 bg-slate-900/60 rounded-xl border border-white/5">
+            まだ送った生きものはありません
+          </p>
+        `;
+        return;
+      }
+
+      listEl.innerHTML = '';
+      const swimLabels = { fish: '🐟 スイスイ', jelly: '🪼 ふわふわ', glide: '🐢 ゆったり' };
+      const reversed = [...appState.mySentCreatures].reverse();
+
+      reversed.forEach((item) => {
+        const row = document.createElement('div');
+        row.className = 'flex items-center justify-between gap-2 bg-slate-900/90 border border-white/10 p-1.5 rounded-xl';
+
+        const left = document.createElement('div');
+        left.className = 'flex items-center gap-2 min-w-0';
+
+        const thumb = document.createElement('div');
+        thumb.className = 'w-9 h-9 rounded-lg bg-sky-900/60 border border-cyan-300/20 flex items-center justify-center overflow-hidden shrink-0 p-0.5';
+        const img = document.createElement('img');
+        img.src = item.imageData;
+        img.className = 'max-w-full max-h-full object-contain';
+        thumb.appendChild(img);
+
+        const textBox = document.createElement('div');
+        textBox.className = 'min-w-0';
+        const nameEl = document.createElement('p');
+        nameEl.className = 'text-xs font-bold text-white truncate';
+        nameEl.textContent = item.name || 'なまえなし';
+        const subEl = document.createElement('p');
+        subEl.className = 'text-[10px] text-cyan-200/75 truncate';
+        subEl.textContent = swimLabels[item.swimType] || '🐟 スイスイ';
+        textBox.appendChild(nameEl);
+        textBox.appendChild(subEl);
+
+        left.appendChild(thumb);
+        left.appendChild(textBox);
+
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'px-2.5 py-1 rounded-lg bg-rose-500/25 hover:bg-rose-500 text-rose-100 hover:text-white text-[11px] font-bold transition shrink-0 active:scale-95';
+        delBtn.textContent = '🗑️ 消す';
+        delBtn.onclick = () => {
+          removeMySentCreatureById(item.creatureId, true);
+        };
+
+        row.appendChild(left);
+        row.appendChild(delBtn);
+        listEl.appendChild(row);
+      });
+    }
+
+    function setTapDeleteMode(enabled) {
+      appState.tapDeleteMode = enabled;
+      const banner = document.getElementById('deleteModeBanner');
+      const label = document.getElementById('tapDeleteLabel');
+      const btn = document.getElementById('btnToggleTapDelete');
+
+      if (enabled) {
+        banner.classList.remove('hidden');
+        label.textContent = '水槽をタップして1匹消す: ON';
+        btn.classList.remove('bg-rose-500/20', 'text-rose-100');
+        btn.classList.add('bg-rose-600', 'text-white');
+        aqCanvas.style.cursor = 'crosshair';
+        showToast('消したい魚を水槽上で直接タップしてください');
+      } else {
+        banner.classList.add('hidden');
+        label.textContent = '水槽をタップして1匹消す: OFF';
+        btn.classList.remove('bg-rose-600', 'text-white');
+        btn.classList.add('bg-rose-500/20', 'text-rose-100');
+        aqCanvas.style.cursor = 'pointer';
+      }
+    }
+
+    function renderActiveFishList() {
+      const listEl = document.getElementById('activeFishList');
+      const countEl = document.getElementById('activeFishCountText');
+      if (!listEl || !countEl) return;
+
+      countEl.textContent = `${appState.creatures.length}匹`;
+
+      if (appState.creatures.length === 0) {
+        listEl.innerHTML = `
+          <p class="text-[11px] text-slate-400 text-center py-3 bg-slate-950/40 rounded-xl border border-white/5">
+            今泳いでいる魚はいません
+          </p>
+        `;
+        return;
+      }
+
+      listEl.innerHTML = '';
+      const reversed = [...appState.creatures].reverse();
+      reversed.forEach((c) => {
+        const row = document.createElement('div');
+        row.className = 'flex items-center justify-between gap-2 bg-slate-950/75 border border-white/10 p-1.5 rounded-xl';
+
+        const left = document.createElement('div');
+        left.className = 'flex items-center gap-2 min-w-0';
+
+        const thumb = document.createElement('div');
+        thumb.className = 'w-10 h-10 rounded-lg bg-sky-900/60 border border-cyan-300/20 flex items-center justify-center overflow-hidden shrink-0 p-0.5';
+        const img = document.createElement('img');
+        img.src = c.dataURL || c.img.src;
+        img.className = 'max-w-full max-h-full object-contain';
+        thumb.appendChild(img);
+
+        const nameEl = document.createElement('p');
+        nameEl.className = 'text-xs font-bold text-white truncate';
+        nameEl.textContent = c.name || 'なまえなし';
+
+        left.appendChild(thumb);
+        left.appendChild(nameEl);
+
+        const delBtn = document.createElement('button');
+        delBtn.className = 'px-2.5 py-1 rounded-lg bg-rose-500/25 hover:bg-rose-500 text-rose-100 hover:text-white text-[11px] font-bold transition shrink-0 active:scale-95';
+        delBtn.textContent = '🗑️ 消す';
+        delBtn.onclick = () => {
+          removeCreatureById(c.id, true, false);
+        };
+
+        row.appendChild(left);
+        row.appendChild(delBtn);
+        listEl.appendChild(row);
+      });
+    }
+
+    function renderPendingQueue() {
+      const listEl = document.getElementById('pendingQueueList');
+      const badgeEl = document.getElementById('pendingBadge');
+      const padBadgeEl = document.getElementById('padPendingBadge');
+      const countTextEl = document.getElementById('pendingCountText');
+      const count = appState.pendingSubmissions.length;
+
+      if (countTextEl) countTextEl.textContent = `${count}件`;
+      if (count > 0) {
+        if (badgeEl) { badgeEl.textContent = count; badgeEl.classList.remove('hidden'); }
+        if (padBadgeEl) { padBadgeEl.textContent = count; padBadgeEl.classList.remove('hidden'); }
+      } else {
+        if (badgeEl) badgeEl.classList.add('hidden');
+        if (padBadgeEl) padBadgeEl.classList.add('hidden');
+      }
+
+      if (!listEl) return;
+      if (count === 0) {
+        listEl.innerHTML = `
+          <p class="text-[11px] text-slate-400 text-center py-3 bg-slate-950/40 rounded-xl border border-white/5">
+            現在、承認待ちの絵はありません
+          </p>
+        `;
+        return;
+      }
+
+      const swimLabels = { fish: '🐟 スイスイ', jelly: '🪼 ふわふわ', glide: '🐢 ゆったり' };
+      listEl.innerHTML = '';
+
+      appState.pendingSubmissions.forEach((item) => {
+        const card = document.createElement('div');
+        card.className = 'flex items-center gap-2.5 bg-slate-950/80 border border-white/10 p-2 rounded-xl';
+
+        const thumbWrap = document.createElement('div');
+        thumbWrap.className = 'w-14 h-14 rounded-lg bg-sky-900/60 border border-cyan-300/20 flex items-center justify-center overflow-hidden shrink-0 p-1';
+        const img = document.createElement('img');
+        img.src = item.imageData;
+        img.className = 'max-w-full max-h-full object-contain';
+        thumbWrap.appendChild(img);
+
+        const info = document.createElement('div');
+        info.className = 'flex-1 min-w-0';
+        const title = document.createElement('p');
+        title.className = 'text-xs font-bold text-white truncate';
+        title.textContent = item.name || 'なまえなし';
+        const meta = document.createElement('p');
+        meta.className = 'text-[10px] text-slate-400';
+        meta.textContent = `${swimLabels[item.swimType] || '🐟'} • ${item.timestamp}`;
+        info.appendChild(title);
+        info.appendChild(meta);
+
+        const actions = document.createElement('div');
+        actions.className = 'flex flex-col gap-1 shrink-0';
+
+        const btnApprove = document.createElement('button');
+        btnApprove.className = 'px-2.5 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-[11px] font-black transition active:scale-95';
+        btnApprove.textContent = '✅ 許可';
+        btnApprove.onclick = () => {
+          appState.pendingSubmissions = appState.pendingSubmissions.filter(s => s.id !== item.id);
+          renderPendingQueue();
+          approveAndReleaseCreature(item);
+          syncAdminStateToPeers();
+        };
+
+        const btnReject = document.createElement('button');
+        btnReject.className = 'px-2.5 py-1 rounded-lg bg-rose-500/25 hover:bg-rose-500/40 text-rose-200 text-[10px] font-bold transition active:scale-95';
+        btnReject.textContent = '🗑️ 却下';
+        btnReject.onclick = () => {
+          const rejectedId = item.creatureId;
+          appState.pendingSubmissions = appState.pendingSubmissions.filter(s => s.id !== item.id);
+          renderPendingQueue();
+          if (rejectedId) {
+            broadcastToPeers({ type: 'CREATURE_REMOVED', creatureId: rejectedId });
+          }
+          syncAdminStateToPeers();
+          showToast('投稿を却下しました');
+        };
+
+        actions.appendChild(btnApprove);
+        actions.appendChild(btnReject);
+
+        card.appendChild(thumbWrap);
+        card.appendChild(info);
+        card.appendChild(actions);
+        listEl.appendChild(card);
+      });
+    }
+
+    function openPadAdminModal() {
+      const modal = document.getElementById('padRemoteAdminModal');
+      if (!modal) return;
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+      broadcastToPeers({ type: 'REQUEST_SYNC' });
+      renderPadRemoteAdminModal();
+    }
+
+    function closePadAdminModal() {
+      const modal = document.getElementById('padRemoteAdminModal');
+      if (!modal) return;
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+    }
+
+    function renderPadRemoteAdminModal() {
+      const pendingListEl = document.getElementById('padPendingQueueList');
+      const pendingCountEl = document.getElementById('padPendingCountText');
+      const fishListEl = document.getElementById('padRemoteFishList');
+      const fishCountEl = document.getElementById('padRemoteFishCountText');
+      const connHintEl = document.getElementById('padAdminConnHint');
+
+      if (connHintEl) {
+        connHintEl.textContent = (clientConnection && clientConnection.open)
+          ? `✅ ルーム [${appState.connectedRoomCode}] に接続中`
+          : '大画面水槽と接続するとリアルタイム反映されます';
+      }
+
+      const swimLabels = { fish: '🐟 スイスイ', jelly: '🪼 ふわふわ', glide: '🐢 ゆったり' };
+
+      if (pendingCountEl && pendingListEl) {
+        const pCount = appState.pendingSubmissions.length;
+        pendingCountEl.textContent = `${pCount}件`;
+        if (pCount === 0) {
+          pendingListEl.innerHTML = `
+            <p class="text-[11px] text-slate-400 text-center py-3 bg-slate-950/40 rounded-xl border border-white/5">
+              現在、承認待ちの絵はありません
+            </p>
+          `;
+        } else {
+          pendingListEl.innerHTML = '';
+          appState.pendingSubmissions.forEach((item) => {
+            const card = document.createElement('div');
+            card.className = 'flex items-center gap-2.5 bg-slate-950/80 border border-white/10 p-2 rounded-xl';
+
+            const thumbWrap = document.createElement('div');
+            thumbWrap.className = 'w-12 h-12 rounded-lg bg-sky-900/60 border border-cyan-300/20 flex items-center justify-center overflow-hidden shrink-0 p-1';
+            const img = document.createElement('img');
+            img.src = item.imageData;
+            img.className = 'max-w-full max-h-full object-contain';
+            thumbWrap.appendChild(img);
+
+            const info = document.createElement('div');
+            info.className = 'flex-1 min-w-0';
+            const title = document.createElement('p');
+            title.className = 'text-xs font-bold text-white truncate';
+            title.textContent = item.name || 'なまえなし';
+            const meta = document.createElement('p');
+            meta.className = 'text-[10px] text-slate-400';
+            meta.textContent = `${swimLabels[item.swimType] || '🐟'} • ${item.timestamp || ''}`;
+            info.appendChild(title);
+            info.appendChild(meta);
+
+            const actions = document.createElement('div');
+            actions.className = 'flex flex-col gap-1 shrink-0';
+
+            const btnApprove = document.createElement('button');
+            btnApprove.type = 'button';
+            btnApprove.className = 'px-2.5 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-[11px] font-black transition active:scale-95';
+            btnApprove.textContent = '✅ 許可';
+            btnApprove.onclick = () => {
+              appState.pendingSubmissions = appState.pendingSubmissions.filter(s => s.id !== item.id);
+              renderPendingQueue();
+              renderPadRemoteAdminModal();
+              broadcastToPeers({ type: 'ADMIN_APPROVE_SUBMISSION', submissionId: item.id });
+              showToast('投稿を許可しました');
+            };
+
+            const btnReject = document.createElement('button');
+            btnReject.type = 'button';
+            btnReject.className = 'px-2.5 py-1 rounded-lg bg-rose-500/25 hover:bg-rose-500/40 text-rose-200 text-[10px] font-bold transition active:scale-95';
+            btnReject.textContent = '🗑️ 却下';
+            btnReject.onclick = () => {
+              appState.pendingSubmissions = appState.pendingSubmissions.filter(s => s.id !== item.id);
+              renderPendingQueue();
+              renderPadRemoteAdminModal();
+              broadcastToPeers({ type: 'ADMIN_REJECT_SUBMISSION', submissionId: item.id });
+              showToast('投稿を却下しました');
+            };
+
+            actions.appendChild(btnApprove);
+            actions.appendChild(btnReject);
+
+            card.appendChild(thumbWrap);
+            card.appendChild(info);
+            card.appendChild(actions);
+            pendingListEl.appendChild(card);
+          });
+        }
+      }
+
+      if (fishCountEl && fishListEl) {
+        const fishes = appState.remoteFishList || [];
+        fishCountEl.textContent = `${fishes.length}匹`;
+        if (fishes.length === 0) {
+          fishListEl.innerHTML = `
+            <p class="text-[11px] text-slate-400 text-center py-3 bg-slate-950/40 rounded-xl border border-white/5">
+              大画面と接続すると泳いでいる魚が表示されます
+            </p>
+          `;
+        } else {
+          fishListEl.innerHTML = '';
+          const reversed = [...fishes].reverse();
+          reversed.forEach((c) => {
+            const row = document.createElement('div');
+            row.className = 'flex items-center justify-between gap-2 bg-slate-950/75 border border-white/10 p-1.5 rounded-xl';
+
+            const left = document.createElement('div');
+            left.className = 'flex items-center gap-2 min-w-0';
+
+            const thumb = document.createElement('div');
+            thumb.className = 'w-9 h-9 rounded-lg bg-sky-900/60 border border-cyan-300/20 flex items-center justify-center overflow-hidden shrink-0 p-0.5';
+            if (c.imageData) {
+              const img = document.createElement('img');
+              img.src = c.imageData;
+              img.className = 'max-w-full max-h-full object-contain';
+              thumb.appendChild(img);
+            }
+
+            const nameEl = document.createElement('p');
+            nameEl.className = 'text-xs font-bold text-white truncate';
+            nameEl.textContent = c.name || 'なまえなし';
+
+            left.appendChild(thumb);
+            left.appendChild(nameEl);
+
+            const delBtn = document.createElement('button');
+            delBtn.type = 'button';
+            delBtn.className = 'px-2.5 py-1 rounded-lg bg-rose-500/25 hover:bg-rose-500 text-rose-100 hover:text-white text-[11px] font-bold transition shrink-0 active:scale-95';
+            delBtn.textContent = '🗑️ 消す';
+            delBtn.onclick = () => {
+              appState.remoteFishList = appState.remoteFishList.filter(item => item.id !== c.id);
+              renderPadRemoteAdminModal();
+              broadcastToPeers({ type: 'DELETE_CREATURE', creatureId: c.id });
+              showToast(`🗑️ ${c.name || '選択した魚'}の削除を送信しました`);
+            };
+
+            row.appendChild(left);
+            row.appendChild(delBtn);
+            fishListEl.appendChild(row);
+          });
+        }
+      }
+    }
+
+    // =========================================================
+    // 5. 水槽シミュレーション＆アニメーションエンジン
+    // =========================================================
+    const aqCanvas = document.getElementById('aquariumCanvas');
+    const aqCtx = aqCanvas.getContext('2d');
+
+    function resizeAquariumCanvas() {
+      aqCanvas.width = window.innerWidth;
+      aqCanvas.height = window.innerHeight;
+      initSeaweeds();
+    }
+    window.addEventListener('resize', resizeAquariumCanvas);
+
+    function initSeaweeds() {
+      const count = Math.max(8, Math.floor(aqCanvas.width / 110));
+      appState.seaweeds = [];
+      for (let i = 0; i < count; i++) {
+        appState.seaweeds.push({
+          x: (i + 0.5) * (aqCanvas.width / count) + (Math.random() - 0.5) * 40,
+          height: 70 + Math.random() * 110,
+          segments: 6,
+          phase: Math.random() * Math.PI * 2,
+          hue: 135 + Math.random() * 35
+        });
+      }
+    }
+
+    function initBubbles() {
+      appState.bubbles = [];
+      for (let i = 0; i < 38; i++) {
+        appState.bubbles.push({
+          x: Math.random() * window.innerWidth,
+          y: Math.random() * window.innerHeight,
+          r: 2 + Math.random() * 5,
+          speed: 0.5 + Math.random() * 1.2,
+          wobble: Math.random() * Math.PI * 2
+        });
+      }
+    }
+
+    function spawnCreatureFromDataURL(dataURL, swimType = 'fish', name = '', isEntrySplash = false, customTargetSize = null, customId = null) {
+      const img = new Image();
+      img.onload = () => {
+        const maxDim = Math.max(img.width, img.height);
+        const targetSize = customTargetSize || (100 + Math.random() * 30);
+        const scale = targetSize / Math.max(1, maxDim);
+        const drawW = Math.max(42, img.width * scale);
+        const drawH = Math.max(42, img.height * scale);
+
+        const dir = Math.random() < 0.5 ? 1 : -1;
+        const startX = isEntrySplash
+          ? aqCanvas.width * (0.25 + Math.random() * 0.5)
+          : Math.random() * (aqCanvas.width - 200) + 100;
+        const startY = isEntrySplash
+          ? 70
+          : 120 + Math.random() * Math.max(150, aqCanvas.height - 260);
+
+        const speedScale = 0.9;
+        const baseSpd = (swimType === 'jelly' ? 0.65 : swimType === 'glide' ? 1.25 : 1.85 + Math.random() * 0.9) * speedScale;
+        const initVx = dir * (swimType === 'jelly' ? 0.55 : swimType === 'glide' ? 1.1 : 1.7 + Math.random() * 0.9) * speedScale;
+
+        const creature = {
+          id: customId || (Date.now() + '-' + Math.random().toString(36).slice(2, 7)),
+          img,
+          dataURL,
+          w: drawW,
+          h: drawH,
+          baseW: drawW,
+          baseH: drawH,
+          eatCount: 0,
+          growPop: 0,
+          bornAt: Date.now(),
+          swimType,
+          name,
+          x: startX,
+          y: startY,
+          vx: initVx,
+          vy: isEntrySplash ? 4.0 : (Math.random() - 0.5) * 0.45,
+          dir,
+          flipScale: dir,
+          phase: Math.random() * Math.PI * 2,
+          baseSpeed: baseSpd,
+          targetY: 140 + Math.random() * Math.max(150, aqCanvas.height - 280),
+          splashTimer: isEntrySplash ? 90 : 0
+        };
+
+        appState.creatures.push(creature);
+        updateFishCountLabel();
+
+        if (isEntrySplash) {
+          appState.ripples.push({ x: startX, y: startY, r: 10, alpha: 0.9 });
+          for (let i = 0; i < 18; i++) {
+            appState.bubbles.push({
+              x: startX + (Math.random() - 0.5) * 80,
+              y: startY + (Math.random() - 0.5) * 50,
+              r: 3 + Math.random() * 6,
+              speed: 1.5 + Math.random() * 2.2,
+              wobble: Math.random() * Math.PI * 2
+            });
+          }
+        }
+      };
+      img.src = dataURL;
+    }
+
+    function updateFishCountLabel() {
+      document.getElementById('fishCountLabel').textContent = `泳いでいる生きもの: ${appState.creatures.length}匹`;
+      renderActiveFishList();
+      if (appState.mode === 'aquarium') {
+        syncAdminStateToPeers();
+      }
+    }
+
+    function createSampleCreatures() {
+      const samples = [
+        {
+          swimType: 'fish',
+          name: 'クマノミくん',
+          draw(ctx) {
+            ctx.fillStyle = '#ff7b00';
+            ctx.beginPath();
+            ctx.ellipse(115, 80, 62, 38, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.beginPath();
+            ctx.moveTo(58, 80);
+            ctx.lineTo(22, 48);
+            ctx.lineTo(28, 80);
+            ctx.lineTo(22, 112);
+            ctx.closePath();
+            ctx.fill();
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(92, 45, 13, 70);
+            ctx.fillRect(132, 49, 11, 62);
+            ctx.strokeStyle = '#1e293b';
+            ctx.lineWidth = 4;
+            ctx.beginPath();
+            ctx.ellipse(115, 80, 62, 38, 0, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.fillStyle = '#ffffff';
+            ctx.beginPath();
+            ctx.arc(154, 72, 9, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = '#0f172a';
+            ctx.beginPath();
+            ctx.arc(156, 72, 5, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        },
+        {
+          swimType: 'jelly',
+          name: 'ぷかぷかクラゲ',
+          draw(ctx) {
+            ctx.strokeStyle = '#f472b6';
+            ctx.lineWidth = 5;
+            ctx.lineCap = 'round';
+            [75, 95, 115, 135].forEach((x, idx) => {
+              ctx.beginPath();
+              ctx.moveTo(x, 85);
+              ctx.quadraticCurveTo(x + (idx % 2 === 0 ? 12 : -12), 115, x, 145);
+              ctx.stroke();
+            });
+            ctx.fillStyle = '#f9a8d4';
+            ctx.beginPath();
+            ctx.arc(105, 85, 48, Math.PI, 0);
+            ctx.closePath();
+            ctx.fill();
+            ctx.strokeStyle = '#db2777';
+            ctx.lineWidth = 4;
+            ctx.stroke();
+            ctx.fillStyle = '#1e293b';
+            ctx.beginPath();
+            ctx.arc(92, 70, 4, 0, Math.PI * 2);
+            ctx.arc(118, 70, 4, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        },
+        {
+          swimType: 'glide',
+          name: 'アオウミガメ',
+          draw(ctx) {
+            ctx.fillStyle = '#10b981';
+            ctx.beginPath();
+            ctx.ellipse(125, 108, 16, 32, 0.5, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.beginPath();
+            ctx.ellipse(172, 78, 22, 14, -0.1, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = '#059669';
+            ctx.beginPath();
+            ctx.arc(105, 82, 52, Math.PI, 0);
+            ctx.closePath();
+            ctx.fill();
+            ctx.strokeStyle = '#064e3b';
+            ctx.lineWidth = 4;
+            ctx.stroke();
+            ctx.fillStyle = '#0f172a';
+            ctx.beginPath();
+            ctx.arc(180, 74, 4, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+      ];
+
+      samples.forEach(s => {
+        const c = document.createElement('canvas');
+        c.width = 210;
+        c.height = 160;
+        const ctx = c.getContext('2d');
+        s.draw(ctx);
+        spawnCreatureFromDataURL(c.toDataURL('image/png'), s.swimType, s.name, false);
+      });
+
+      const spawnBuiltInMarineCharacter = () => {
+        const c = document.createElement('canvas');
+        c.width = 240;
+        c.height = 240;
+        const ctx = c.getContext('2d');
+
+        ctx.fillStyle = '#1d4ed8';
+        ctx.strokeStyle = '#0f172a';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(72, 132);
+        ctx.quadraticCurveTo(38, 172, 32, 192);
+        ctx.lineTo(195, 192);
+        ctx.quadraticCurveTo(188, 168, 165, 132);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(36, 182);
+        ctx.lineTo(191, 182);
+        ctx.stroke();
+
+        ctx.fillStyle = '#38bdf8';
+        ctx.strokeStyle = '#0f172a';
+        ctx.lineWidth = 3.5;
+        ctx.beginPath();
+        ctx.roundRect(172, 118, 22, 54, 10);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(174, 72, 18, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.ellipse(62, 145, 34, 17, -0.35, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.ellipse(178, 145, 34, 17, 0.35, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.ellipse(120, 155, 56, 48, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.ellipse(90, 198, 22, 14, 0.1, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.save();
+        ctx.translate(154, 194);
+        ctx.rotate(-0.25);
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 26, 18, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#0f172a';
+        ctx.font = 'bold 13px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('ma=F', 0, 1);
+        ctx.restore();
+
+        ctx.strokeStyle = '#94a3b8';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(120, 155, 34, 0.15 * Math.PI, 0.85 * Math.PI);
+        ctx.stroke();
+
+        ctx.strokeStyle = '#1e3a8a';
+        ctx.lineWidth = 2.5;
+        ctx.strokeRect(110, 158, 20, 22);
+        ctx.fillStyle = '#1e3a8a';
+        ctx.font = 'bold 15px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('高', 120, 175);
+
+        ctx.fillStyle = '#ffffff';
+        ctx.strokeStyle = '#0f172a';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.ellipse(120, 102, 66, 52, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#1e40af';
+        ctx.beginPath();
+        ctx.ellipse(120, 76, 65, 34, 0, Math.PI, 0);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(57, 72);
+        ctx.quadraticCurveTo(120, 56, 183, 72);
+        ctx.stroke();
+
+        ctx.fillStyle = '#fde047';
+        ctx.beginPath();
+        ctx.arc(88, 60, 4, 0, Math.PI * 2);
+        ctx.arc(152, 58, 3, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.save();
+        ctx.translate(120, 34);
+        ctx.strokeStyle = '#0f172a';
+        ctx.lineWidth = 2;
+        [0, Math.PI / 3, -Math.PI / 3].forEach(ang => {
+          ctx.save();
+          ctx.rotate(ang);
+          ctx.beginPath();
+          ctx.ellipse(0, 0, 32, 11, 0, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        });
+        ctx.fillStyle = '#facc15';
+        ctx.beginPath();
+        ctx.arc(0, 0, 6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        const electrons = [
+          { x: -24, y: -14, c: '#38bdf8' },
+          { x: 0, y: -22, c: '#4ade80' },
+          { x: 24, y: -14, c: '#f87171' },
+          { x: -20, y: 15, c: '#facc15' },
+          { x: 22, y: 14, c: '#3b82f6' }
+        ];
+        electrons.forEach(e => {
+          ctx.fillStyle = e.c;
+          ctx.beginPath();
+          ctx.arc(e.x, e.y, 4.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        });
+        ctx.restore();
+
+        ctx.fillStyle = 'rgba(244, 63, 94, 0.45)';
+        ctx.beginPath();
+        ctx.ellipse(78, 114, 11, 7, 0, 0, Math.PI * 2);
+        ctx.ellipse(162, 114, 11, 7, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        [94, 146].forEach(ex => {
+          ctx.fillStyle = '#0f172a';
+          ctx.beginPath();
+          ctx.ellipse(ex, 102, 12, 14, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#38bdf8';
+          ctx.beginPath();
+          ctx.arc(ex, 107, 7, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath();
+          ctx.arc(ex - 4, 96, 4, 0, Math.PI * 2);
+          ctx.fill();
+        });
+
+        ctx.fillStyle = 'rgba(186, 230, 253, 0.35)';
+        ctx.strokeStyle = '#0284c7';
+        ctx.lineWidth = 4.5;
+        ctx.beginPath();
+        ctx.roundRect(68, 84, 104, 34, 16);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.75)';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.moveTo(78, 92);
+        ctx.lineTo(94, 92);
+        ctx.stroke();
+
+        ctx.fillStyle = '#475569';
+        ctx.strokeStyle = '#0f172a';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(120, 123, 8, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#84cc16';
+        ctx.strokeStyle = '#0f172a';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(120, 140);
+        ctx.lineTo(100, 131);
+        ctx.lineTo(100, 149);
+        ctx.closePath();
+        ctx.moveTo(120, 140);
+        ctx.lineTo(140, 131);
+        ctx.lineTo(140, 149);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(120, 140, 5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        spawnCreatureFromDataURL(c.toDataURL('image/png'), 'glide', 'ぶつみん', false, 125);
+      };
+
+      const uploadedCharSrc = 'IMG_5262.jpeg';
+      const charImg = new Image();
+      charImg.onload = () => {
+        const w = charImg.naturalWidth;
+        const h = charImg.naturalHeight;
+        if (!w || !h) {
+          spawnBuiltInMarineCharacter();
+          return;
+        }
+        const offCanvas = document.createElement('canvas');
+        offCanvas.width = w;
+        offCanvas.height = h;
+        const offCtx = offCanvas.getContext('2d');
+        offCtx.drawImage(charImg, 0, 0);
+
+        const imgData = offCtx.getImageData(0, 0, w, h);
+        const data = imgData.data;
+        const visited = new Uint8Array(w * h);
+        const stack = [];
+        const isNearWhite = (idx) => data[idx] >= 242 && data[idx + 1] >= 242 && data[idx + 2] >= 242;
+
+        for (let x = 0; x < w; x++) {
+          stack.push(x, (h - 1) * w + x);
+        }
+        for (let y = 0; y < h; y++) {
+          stack.push(y * w, y * w + (w - 1));
+        }
+
+        while (stack.length > 0) {
+          const pos = stack.pop();
+          if (visited[pos]) continue;
+          visited[pos] = 1;
+          const idx = pos * 4;
+          if (isNearWhite(idx)) {
+            data[idx + 3] = 0;
+            const px = pos % w;
+            const py = (pos - px) / w;
+            if (px > 0) stack.push(pos - 1);
+            if (px < w - 1) stack.push(pos + 1);
+            if (py > 0) stack.push(pos - w);
+            if (py < h - 1) stack.push(pos + w);
+          }
+        }
+
+        offCtx.putImageData(imgData, 0, 0);
+        spawnCreatureFromDataURL(offCanvas.toDataURL('image/png'), 'glide', 'ぶつみん', false, 125);
+      };
+      charImg.onerror = () => {
+        spawnBuiltInMarineCharacter();
+      };
+      charImg.src = uploadedCharSrc;
+
+      // 問いフクロウ（黒背景を自動透過して常に泳がせる）
+      const spawnBuiltInToiFukurou = () => {
+        const c = document.createElement('canvas');
+        c.width = 220;
+        c.height = 260;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#3b82f6';
+        ctx.font = '900 38px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('?', 110, 44);
+
+        ctx.fillStyle = '#e7d5be';
+        ctx.strokeStyle = '#785a3c';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.ellipse(110, 155, 62, 72, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#dbeafe';
+        ctx.beginPath();
+        ctx.ellipse(54, 165, 22, 48, 0.25, 0, Math.PI * 2);
+        ctx.ellipse(166, 165, 22, 48, -0.25, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        [88, 132].forEach(ex => {
+          ctx.fillStyle = '#f59e0b';
+          ctx.beginPath();
+          ctx.arc(ex, 118, 15, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#1e293b';
+          ctx.beginPath();
+          ctx.arc(ex, 118, 9, 0, Math.PI * 2);
+          ctx.fill();
+        });
+
+        ctx.fillStyle = '#fef3c7';
+        ctx.strokeStyle = '#b45309';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(110, 175, 18, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        spawnCreatureFromDataURL(c.toDataURL('image/png'), 'glide', '問いフクロウ', false, 125);
+      };
+
+      const owlSrc = encodeURI('問いフクロウ」背景・文字なし.jpeg');
+      const owlImg = new Image();
+      owlImg.onload = () => {
+        const w = owlImg.naturalWidth;
+        const h = owlImg.naturalHeight;
+        if (!w || !h) {
+          spawnBuiltInToiFukurou();
+          return;
+        }
+        const offCanvas = document.createElement('canvas');
+        offCanvas.width = w;
+        offCanvas.height = h;
+        const offCtx = offCanvas.getContext('2d');
+        offCtx.drawImage(owlImg, 0, 0);
+
+        const imgData = offCtx.getImageData(0, 0, w, h);
+        const data = imgData.data;
+        const visited = new Uint8Array(w * h);
+        const stack = [];
+        const isNearBlack = (idx) => data[idx] <= 22 && data[idx + 1] <= 22 && data[idx + 2] <= 22;
+
+        for (let x = 0; x < w; x++) {
+          stack.push(x, (h - 1) * w + x);
+        }
+        for (let y = 0; y < h; y++) {
+          stack.push(y * w, y * w + (w - 1));
+        }
+
+        while (stack.length > 0) {
+          const pos = stack.pop();
+          if (visited[pos]) continue;
+          visited[pos] = 1;
+          const idx = pos * 4;
+          if (isNearBlack(idx)) {
+            data[idx + 3] = 0;
+            const px = pos % w;
+            const py = (pos - px) / w;
+            if (px > 0) stack.push(pos - 1);
+            if (px < w - 1) stack.push(pos + 1);
+            if (py > 0) stack.push(pos - w);
+            if (py < h - 1) stack.push(pos + w);
+          }
+        }
+
+        offCtx.putImageData(imgData, 0, 0);
+        spawnCreatureFromDataURL(offCanvas.toDataURL('image/png'), 'glide', '問いフクロウ', false, 125);
+      };
+      owlImg.onerror = () => {
+        spawnBuiltInToiFukurou();
+      };
+      owlImg.src = owlSrc;
+    }
+
+    function drawBackground(time) {
+      const w = aqCanvas.width;
+      const h = aqCanvas.height;
+
+      const grad = aqCtx.createLinearGradient(0, 0, 0, h);
+      if (appState.deepSeaMode) {
+        grad.addColorStop(0, '#020617');
+        grad.addColorStop(0.5, '#07142b');
+        grad.addColorStop(1, '#02040a');
+      } else {
+        grad.addColorStop(0, '#0284c7');
+        grad.addColorStop(0.35, '#0369a1');
+        grad.addColorStop(0.8, '#0c4a6e');
+        grad.addColorStop(1, '#082f49');
+      }
+      aqCtx.fillStyle = grad;
+      aqCtx.fillRect(0, 0, w, h);
+
+      // 水面からの光の筋（ゴッドレイ）
+      aqCtx.save();
+      for (let i = 0; i < 6; i++) {
+        const rayX = (w * (0.12 + i * 0.16)) + Math.sin(time * 0.0005 + i) * 35;
+        const rayW = 55 + Math.sin(time * 0.0008 + i * 2) * 20;
+        const rayGrad = aqCtx.createLinearGradient(rayX, 0, rayX + 40, h * 0.78);
+        rayGrad.addColorStop(0, appState.deepSeaMode ? 'rgba(56, 189, 248, 0.06)' : 'rgba(224, 242, 254, 0.16)');
+        rayGrad.addColorStop(1, 'rgba(224, 242, 254, 0)');
+        aqCtx.fillStyle = rayGrad;
+        aqCtx.beginPath();
+        aqCtx.moveTo(rayX - rayW * 0.5, 0);
+        aqCtx.lineTo(rayX + rayW * 0.5, 0);
+        aqCtx.lineTo(rayX + rayW * 1.6, h * 0.78);
+        aqCtx.lineTo(rayX - rayW * 0.8, h * 0.78);
+        aqCtx.closePath();
+        aqCtx.fill();
+      }
+      aqCtx.restore();
+
+      // 海底の砂地
+      const sandGrad = aqCtx.createLinearGradient(0, h - 55, 0, h);
+      if (appState.deepSeaMode) {
+        sandGrad.addColorStop(0, '#0f172a');
+        sandGrad.addColorStop(1, '#020617');
+      } else {
+        sandGrad.addColorStop(0, '#0e7490');
+        sandGrad.addColorStop(1, '#164e63');
+      }
+      aqCtx.fillStyle = sandGrad;
+      aqCtx.beginPath();
+      aqCtx.moveTo(0, h - 32);
+      for (let x = 0; x <= w; x += 60) {
+        aqCtx.lineTo(x, h - 32 + Math.sin(x * 0.015) * 8);
+      }
+      aqCtx.lineTo(w, h);
+      aqCtx.lineTo(0, h);
+      aqCtx.closePath();
+      aqCtx.fill();
+
+      // ゆらめく海藻
+      appState.seaweeds.forEach(sw => {
+        aqCtx.save();
+        aqCtx.strokeStyle = appState.deepSeaMode
+          ? `hsla(${sw.hue}, 80%, 45%, 0.45)`
+          : `hsla(${sw.hue}, 70%, 42%, 0.65)`;
+        aqCtx.lineWidth = 7;
+        aqCtx.lineCap = 'round';
+        aqCtx.beginPath();
+        aqCtx.moveTo(sw.x, h - 24);
+        const segH = sw.height / sw.segments;
+        for (let s = 1; s <= sw.segments; s++) {
+          const sway = Math.sin(time * 0.0018 + sw.phase + s * 0.65) * (s * 4.5);
+          aqCtx.lineTo(sw.x + sway, h - 24 - s * segH);
+        }
+        aqCtx.stroke();
+        aqCtx.restore();
+      });
+    }
+
+    function updateAndDrawCreatures(time) {
+      const w = aqCanvas.width;
+      const h = aqCanvas.height;
+      const marginX = 75;
+      const marginTop = 75;
+      const marginBottom = 85;
+      const now = Date.now();
+      const eatenIds = new Set();
+
+      appState.creatures.forEach((c) => {
+        if (eatenIds.has(c.id)) return;
+
+        c.phase += (c.swimType === 'jelly' ? 0.045 : 0.072);
+
+        if (c.splashTimer > 0) {
+          c.splashTimer--;
+          c.vy *= 0.94;
+        }
+
+        // 1. エサ探索
+        let nearestFood = null;
+        let minFoodDist = 360;
+        appState.foods.forEach(f => {
+          const dx = f.x - c.x;
+          const dy = f.y - c.y;
+          const dist = Math.hypot(dx, dy);
+          if (dist < minFoodDist) {
+            minFoodDist = dist;
+            nearestFood = f;
+          }
+        });
+
+        // 2. 共食い（弱肉強食）探索（管理者ON時のみ＆水槽内4匹以上のとき）
+        let nearestPrey = null;
+        let nearestPredator = null;
+        if (appState.cannibalismEnabled && appState.creatures.length > 3) {
+          const myRadius = Math.max(c.w, c.h) * 0.5;
+          const isImmune = (now - (c.bornAt || 0)) < 10000;
+          let minPreyDist = 340;
+          let minPredDist = 220;
+
+          appState.creatures.forEach(other => {
+            if (other.id === c.id || eatenIds.has(other.id)) return;
+            const otherRadius = Math.max(other.w, other.h) * 0.5;
+            const dist = Math.hypot(other.x - c.x, other.y - c.y);
+
+            if (!isImmune && myRadius >= otherRadius * 1.25 && (now - (other.bornAt || 0)) >= 10000) {
+              if (dist < minPreyDist) {
+                minPreyDist = dist;
+                nearestPrey = other;
+              }
+            } else if (!isImmune && otherRadius >= myRadius * 1.25) {
+              if (dist < minPredDist) {
+                minPredDist = dist;
+                nearestPredator = other;
+              }
+            }
+          });
+        }
+
+        // 3. 移動ベクトル計算
+        if (nearestFood) {
+          const dx = nearestFood.x - c.x;
+          const dy = nearestFood.y - c.y;
+          const dist = Math.max(1, Math.hypot(dx, dy));
+          c.vx += (dx / dist) * 0.14;
+          c.vy += (dy / dist) * 0.14;
+
+          if (dist < Math.max(30, c.w * 0.35)) {
+            nearestFood.eaten = true;
+            c.eatCount = (c.eatCount || 0) + 1;
+            const growthScale = Math.min(2.2, 1 + c.eatCount * 0.08);
+            c.w = c.baseW * growthScale;
+            c.h = c.baseH * growthScale;
+            c.growPop = 1.0;
+
+            for (let i = 0; i < 6; i++) {
+              appState.bubbles.push({
+                x: c.x + (Math.random() - 0.5) * 20,
+                y: c.y,
+                r: 2 + Math.random() * 3.5,
+                speed: 1.2 + Math.random() * 1.2,
+                wobble: Math.random() * Math.PI * 2
+              });
+            }
+          }
+        } else if (nearestPrey) {
+          const dx = nearestPrey.x - c.x;
+          const dy = nearestPrey.y - c.y;
+          const dist = Math.max(1, Math.hypot(dx, dy));
+          c.vx += (dx / dist) * 0.16;
+          c.vy += (dy / dist) * 0.16;
+
+          if (dist < Math.max(28, (c.w + nearestPrey.w) * 0.25)) {
+            eatenIds.add(nearestPrey.id);
+            c.eatCount = (c.eatCount || 0) + 1;
+            const growthScale = Math.min(2.3, 1 + c.eatCount * 0.06);
+            c.w = c.baseW * growthScale;
+            c.h = c.baseH * growthScale;
+            c.growPop = 1.0;
+
+            appState.ripples.push({ x: nearestPrey.x, y: nearestPrey.y, r: 8, alpha: 0.9 });
+            for (let i = 0; i < 12; i++) {
+              appState.bubbles.push({
+                x: nearestPrey.x + (Math.random() - 0.5) * 30,
+                y: nearestPrey.y + (Math.random() - 0.5) * 20,
+                r: 2.5 + Math.random() * 4.5,
+                speed: 1.5 + Math.random() * 1.8,
+                wobble: Math.random() * Math.PI * 2
+              });
+            }
+            SoundFX.playFeedDrop();
+          }
+        } else if (nearestPredator) {
+          const dx = c.x - nearestPredator.x;
+          const dy = c.y - nearestPredator.y;
+          const dist = Math.max(1, Math.hypot(dx, dy));
+          c.vx += (dx / dist) * 0.15;
+          c.vy += (dy / dist) * 0.12;
+        } else if (appState.handAttractor && appState.camInteractEnabled) {
+          const dx = appState.handAttractor.x - c.x;
+          const dy = appState.handAttractor.y - c.y;
+          const dist = Math.max(1, Math.hypot(dx, dy));
+          if (dist < 380) {
+            c.vx += (dx / dist) * 0.09;
+            c.vy += (dy / dist) * 0.09;
+          }
+        } else {
+          // 通常の遊泳パターン
+          if (c.swimType === 'jelly') {
+            const pulse = Math.sin(c.phase);
+            c.vy += pulse > 0 ? -0.055 : 0.032;
+            c.vx += Math.cos(c.phase * 0.35) * 0.018;
+          } else if (c.swimType === 'glide') {
+            c.vx += c.dir * 0.025;
+            c.vy += Math.sin(c.phase * 0.4) * 0.015;
+          } else {
+            c.vx += c.dir * 0.04;
+            c.vy += Math.sin(c.phase * 0.65) * 0.024;
+          }
+        }
+
+        // 速度制限
+        const maxSpd = nearestFood || nearestPrey ? c.baseSpeed * 1.55 : c.baseSpeed;
+        const spd = Math.hypot(c.vx, c.vy);
+        if (spd > maxSpd) {
+          c.vx = (c.vx / spd) * maxSpd;
+          c.vy = (c.vy / spd) * maxSpd;
+        }
+
+        c.x += c.vx;
+        c.y += c.vy;
+
+        // 壁での折り返し
+        if (c.x < marginX) {
+          c.x = marginX;
+          c.vx = Math.abs(c.vx) * 0.8 + 0.4;
+          c.dir = 1;
+        } else if (c.x > w - marginX) {
+          c.x = w - marginX;
+          c.vx = -Math.abs(c.vx) * 0.8 - 0.4;
+          c.dir = -1;
+        }
+
+        if (c.y < marginTop) {
+          c.y = marginTop;
+          c.vy = Math.abs(c.vy) * 0.6 + 0.2;
+        } else if (c.y > h - marginBottom) {
+          c.y = h - marginBottom;
+          c.vy = -Math.abs(c.vy) * 0.6 - 0.2;
+        }
+
+        if (Math.abs(c.vx) > 0.15) {
+          c.dir = c.vx >= 0 ? 1 : -1;
+        }
+        c.flipScale += (c.dir - c.flipScale) * 0.12;
+
+        if (c.growPop > 0) {
+          c.growPop = Math.max(0, c.growPop - 0.04);
+        }
+
+        // 描画
+        aqCtx.save();
+        aqCtx.translate(c.x, c.y);
+
+        const popBonus = 1 + Math.sin(c.growPop * Math.PI) * 0.18;
+        let stretchX = popBonus;
+        let stretchY = popBonus;
+        let tiltAngle = Math.atan2(c.vy, Math.abs(c.vx) + 1.2) * 0.35;
+
+        if (c.swimType === 'jelly') {
+          const pulse = Math.sin(c.phase);
+          stretchX *= 1 + pulse * 0.08;
+          stretchY *= 1 - pulse * 0.08;
+          tiltAngle *= 0.4;
+        } else {
+          stretchX *= 1 + Math.sin(c.phase * 1.4) * 0.035;
+        }
+
+        aqCtx.scale(c.flipScale * stretchX, stretchY);
+        aqCtx.rotate(tiltAngle);
+
+        if (appState.deepSeaMode) {
+          aqCtx.shadowColor = 'rgba(56, 189, 248, 0.65)';
+          aqCtx.shadowBlur = 18;
+        }
+
+        aqCtx.drawImage(c.img, -c.w * 0.5, -c.h * 0.5, c.w, c.h);
+        aqCtx.restore();
+
+        // 名前ラベル表示
+        if (c.name) {
+          aqCtx.save();
+          aqCtx.font = 'bold 12px "Zen Maru Gothic", sans-serif';
+          aqCtx.textAlign = 'center';
+          const labelY = c.y - c.h * 0.5 - 8;
+          aqCtx.fillStyle = 'rgba(15, 23, 42, 0.55)';
+          const textW = aqCtx.measureText(c.name).width + 14;
+          aqCtx.beginPath();
+          aqCtx.roundRect(c.x - textW * 0.5, labelY - 13, textW, 18, 9);
+          aqCtx.fill();
+          aqCtx.fillStyle = '#e0f2fe';
+          aqCtx.fillText(c.name, c.x, labelY);
+          aqCtx.restore();
+        }
+      });
+
+      if (eatenIds.size > 0) {
+        appState.creatures = appState.creatures.filter(c => !eatenIds.has(c.id));
+        updateFishCountLabel();
+        if (appState.mode === 'aquarium') {
+          eatenIds.forEach(id => broadcastToPeers({ type: 'CREATURE_REMOVED', creatureId: id }));
+        }
+      }
+    }
+
+    function updateAndDrawEffects() {
+      const h = aqCanvas.height;
+
+      // エサの更新と描画
+      appState.foods = appState.foods.filter(f => !f.eaten && f.y < h - 30);
+      appState.foods.forEach(f => {
+        f.y += f.vy;
+        f.x += Math.sin(f.y * 0.05 + f.phase) * 0.45;
+        aqCtx.save();
+        aqCtx.fillStyle = '#fbbf24';
+        aqCtx.strokeStyle = '#92400e';
+        aqCtx.lineWidth = 1.5;
+        aqCtx.beginPath();
+        aqCtx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
+        aqCtx.fill();
+        aqCtx.stroke();
+        aqCtx.restore();
+      });
+
+      // 泡の更新と描画
+      appState.bubbles.forEach(b => {
+        b.y -= b.speed;
+        b.wobble += 0.04;
+        b.x += Math.sin(b.wobble) * 0.5;
+        if (b.y < -10) {
+          b.y = h + 10;
+          b.x = Math.random() * aqCanvas.width;
+        }
+        aqCtx.save();
+        aqCtx.strokeStyle = 'rgba(224, 242, 254, 0.45)';
+        aqCtx.fillStyle = 'rgba(224, 242, 254, 0.12)';
+        aqCtx.lineWidth = 1.2;
+        aqCtx.beginPath();
+        aqCtx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
+        aqCtx.fill();
+        aqCtx.stroke();
+        aqCtx.restore();
+      });
+
+      // 波紋の更新と描画
+      appState.ripples = appState.ripples.filter(rp => rp.alpha > 0.02);
+      appState.ripples.forEach(rp => {
+        rp.r += 2.4;
+        rp.alpha *= 0.93;
+        aqCtx.save();
+        aqCtx.strokeStyle = `rgba(125, 211, 252, ${rp.alpha})`;
+        aqCtx.lineWidth = 2.5;
+        aqCtx.beginPath();
+        aqCtx.arc(rp.x, rp.y, rp.r, 0, Math.PI * 2);
+        aqCtx.stroke();
+        aqCtx.restore();
+      });
+    }
+
+    function renderAquariumLoop(time) {
+      drawBackground(time);
+      updateAndDrawCreatures(time);
+      updateAndDrawEffects();
+      requestAnimationFrame(renderAquariumLoop);
+    }
+
+    function dropFoodAtNormalized(normX, normY, broadcast = true) {
+      const x = normX * aqCanvas.width;
+      const y = normY * aqCanvas.height;
+      appState.ripples.push({ x, y, r: 6, alpha: 0.85 });
+      for (let i = 0; i < 5; i++) {
+        appState.foods.push({
+          x: x + (Math.random() - 0.5) * 28,
+          y: y + (Math.random() - 0.5) * 18,
+          vy: 0.75 + Math.random() * 0.55,
+          r: 4 + Math.random() * 2,
+          phase: Math.random() * Math.PI * 2,
+          eaten: false
+        });
+      }
+      SoundFX.playFeedDrop();
+      if (broadcast) {
+        broadcastToPeers({ type: 'DROP_FOOD', normX, normY });
+      }
+    }
+
+    aqCanvas.addEventListener('pointerdown', (e) => {
+      const rect = aqCanvas.getBoundingClientRect();
+      const x = e.clientX - rect.left;
+      const y = e.clientY - rect.top;
+
+      if (appState.tapDeleteMode) {
+        let hitCreature = null;
+        let minDist = Infinity;
+        for (let i = appState.creatures.length - 1; i >= 0; i--) {
+          const c = appState.creatures[i];
+          const hitRadius = Math.max(c.w, c.h) * 0.55;
+          const dist = Math.hypot(x - c.x, y - c.y);
+          if (dist <= hitRadius && dist < minDist) {
+            minDist = dist;
+            hitCreature = c;
+          }
+        }
+        if (hitCreature) {
+          removeCreatureById(hitCreature.id, true, false);
+        } else {
+          showToast('魚の上をタップすると1匹消せます');
+        }
+        return;
+      }
+
+      dropFoodAtNormalized(x / Math.max(1, aqCanvas.width), y / Math.max(1, aqCanvas.height), true);
+    });
+
+    // =========================================================
+    // 6. カメラ手かざしインタラクション
+    // =========================================================
+    let camMotionTimer = null;
+    async function toggleCameraInteraction() {
+      const btnLabel = document.getElementById('camInteractLabel');
+      const video = document.getElementById('webcamVideo');
+
+      if (appState.camInteractEnabled) {
+        appState.camInteractEnabled = false;
+        appState.handAttractor = null;
+        if (camMotionTimer) clearInterval(camMotionTimer);
+        if (video.srcObject) {
+          video.srcObject.getTracks().forEach(t => t.stop());
+          video.srcObject = null;
+        }
+        btnLabel.textContent = '手かざし反応: OFF';
+        showToast('手かざし反応をOFFにしました');
+        return;
+      }
+
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ video: { width: 160, height: 120 }, audio: false });
+        video.srcObject = stream;
+        await video.play();
+        appState.camInteractEnabled = true;
+        btnLabel.textContent = '手かざし反応: ON';
+        showToast('カメラの前で手を振ると魚が集まります！');
+
+        const motionCanvas = document.createElement('canvas');
+        motionCanvas.width = 64;
+        motionCanvas.height = 48;
+        const mCtx = motionCanvas.getContext('2d');
+        let prevFrame = null;
+
+        camMotionTimer = setInterval(() => {
+          if (!appState.camInteractEnabled) return;
+          mCtx.drawImage(video, 0, 0, 64, 48);
+          const frame = mCtx.getImageData(0, 0, 64, 48).data;
+          if (prevFrame) {
+            let sumX = 0, sumY = 0, count = 0;
+            for (let y = 0; y < 48; y++) {
+              for (let x = 0; x < 64; x++) {
+                const idx = (y * 64 + x) * 4;
+                const diff = Math.abs(frame[idx] - prevFrame[idx]) +
+                             Math.abs(frame[idx + 1] - prevFrame[idx + 1]) +
+                             Math.abs(frame[idx + 2] - prevFrame[idx + 2]);
+                if (diff > 95) {
+                  sumX += (63 - x); // ミラー反転
+                  sumY += y;
+                  count++;
+                }
+              }
+            }
+            if (count > 12) {
+              appState.handAttractor = {
+                x: (sumX / count / 64) * aqCanvas.width,
+                y: (sumY / count / 48) * aqCanvas.height
+              };
+            }
+          }
+          prevFrame = new Uint8ClampedArray(frame);
+        }, 120);
+      } catch (err) {
+        showToast('カメラへのアクセスが許可されませんでした');
+      }
+    }
+
+    // =========================================================
+    // 7. iPadお絵かきスタジオ (Apple Pencil / タッチ対応)
+    // =========================================================
+    const drawPadCanvas = document.getElementById('drawPadCanvas');
+    const drawPadCtx = drawPadCanvas.getContext('2d');
+    const guideCanvas = document.getElementById('guideCanvas');
+    const guideCtx = guideCanvas.getContext('2d');
+
+    const padState = {
+      tool: 'pen',
+      color: '#ff4d6d',
+      size: 14,
+      guide: 'none',
+      swimType: 'fish',
+      isDrawing: false,
+      lastX: 0,
+      lastY: 0,
+      history: []
+    };
+
+    function resizeDrawingCanvases() {
+      const rect = drawPadCanvas.parentElement.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+
+      const temp = document.createElement('canvas');
+      temp.width = drawPadCanvas.width || rect.width;
+      temp.height = drawPadCanvas.height || rect.height;
+      if (drawPadCanvas.width > 0 && drawPadCanvas.height > 0) {
+        temp.getContext('2d').drawImage(drawPadCanvas, 0, 0);
+      }
+
+      drawPadCanvas.width = rect.width;
+      drawPadCanvas.height = rect.height;
+      guideCanvas.width = rect.width;
+      guideCanvas.height = rect.height;
+
+      drawPadCtx.drawImage(temp, 0, 0, rect.width, rect.height);
+      renderGuideOverlay();
+    }
+    window.addEventListener('resize', () => {
+      if (!document.getElementById('drawingStudio').classList.contains('hidden')) {
+        resizeDrawingCanvases();
+      }
+    });
+
+    function savePadHistory() {
+      if (padState.history.length >= 20) padState.history.shift();
+      padState.history.push(drawPadCanvas.toDataURL('image/png'));
+    }
+
+    function undoPadHistory() {
+      if (padState.history.length === 0) return;
+      const prevUrl = padState.history.pop();
+      const img = new Image();
+      img.onload = () => {
+        drawPadCtx.clearRect(0, 0, drawPadCanvas.width, drawPadCanvas.height);
+        drawPadCtx.drawImage(img, 0, 0, drawPadCanvas.width, drawPadCanvas.height);
+      };
+      img.src = prevUrl;
+    }
+
+    function renderGuideOverlay() {
+      const w = guideCanvas.width;
+      const h = guideCanvas.height;
+      guideCtx.clearRect(0, 0, w, h);
+      if (padState.guide === 'none') return;
+
+      guideCtx.save();
+      guideCtx.strokeStyle = '#0284c7';
+      guideCtx.lineWidth = 4;
+      guideCtx.setLineDash([10, 8]);
+      const cx = w * 0.52;
+      const cy = h * 0.5;
+      const r = Math.min(w, h) * 0.28;
+
+      guideCtx.beginPath();
+      if (padState.guide === 'fish') {
+        guideCtx.ellipse(cx, cy, r * 1.15, r * 0.68, 0, 0, Math.PI * 2);
+        guideCtx.moveTo(cx - r * 1.15, cy);
+        guideCtx.lineTo(cx - r * 1.75, cy - r * 0.55);
+        guideCtx.lineTo(cx - r * 1.6, cy);
+        guideCtx.lineTo(cx - r * 1.75, cy + r * 0.55);
+        guideCtx.closePath();
+      } else if (padState.guide === 'jelly') {
+        guideCtx.arc(cx, cy - r * 0.15, r * 0.85, Math.PI, 0);
+        guideCtx.closePath();
+        for (let i = -2; i <= 2; i++) {
+          guideCtx.moveTo(cx + i * r * 0.32, cy - r * 0.15);
+          guideCtx.quadraticCurveTo(cx + i * r * 0.32 + 18, cy + r * 0.45, cx + i * r * 0.32, cy + r * 0.95);
+        }
+      } else if (padState.guide === 'turtle') {
+        guideCtx.arc(cx - r * 0.1, cy, r * 0.85, Math.PI, 0);
+        guideCtx.closePath();
+        guideCtx.moveTo(cx + r * 0.75, cy - r * 0.15);
+        guideCtx.ellipse(cx + r * 1.05, cy - r * 0.1, r * 0.35, r * 0.22, 0, 0, Math.PI * 2);
+      } else if (padState.guide === 'whale') {
+        guideCtx.ellipse(cx, cy, r * 1.3, r * 0.72, 0, 0, Math.PI * 2);
+        guideCtx.moveTo(cx - r * 1.3, cy);
+        guideCtx.lineTo(cx - r * 1.85, cy - r * 0.48);
+        guideCtx.lineTo(cx - r * 1.85, cy + r * 0.48);
+        guideCtx.closePath();
+      }
+      guideCtx.stroke();
+      guideCtx.restore();
+    }
+
+    function getCanvasPoint(e) {
+      const rect = drawPadCanvas.getBoundingClientRect();
+      return {
+        x: e.clientX - rect.left,
+        y: e.clientY - rect.top,
+        pressure: e.pressure && e.pressure > 0 ? e.pressure : 0.5
+      };
+    }
+
+    drawPadCanvas.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      drawPadCanvas.setPointerCapture(e.pointerId);
+      savePadHistory();
+      const pt = getCanvasPoint(e);
+      padState.isDrawing = true;
+      padState.lastX = pt.x;
+      padState.lastY = pt.y;
+      drawStroke(pt.x, pt.y, pt.x + 0.1, pt.y + 0.1, pt.pressure);
+    });
+
+    drawPadCanvas.addEventListener('pointermove', (e) => {
+      if (!padState.isDrawing) return;
+      e.preventDefault();
+      const pt = getCanvasPoint(e);
+      drawStroke(padState.lastX, padState.lastY, pt.x, pt.y, pt.pressure);
+      padState.lastX = pt.x;
+      padState.lastY = pt.y;
+    });
+
+    drawPadCanvas.addEventListener('pointerup', () => {
+      padState.isDrawing = false;
+    });
+    drawPadCanvas.addEventListener('pointercancel', () => {
+      padState.isDrawing = false;
+    });
+
+    function drawStroke(x1, y1, x2, y2, pressure) {
+      drawPadCtx.save();
+      drawPadCtx.lineCap = 'round';
+      drawPadCtx.lineJoin = 'round';
+
+      const dynamicWidth = padState.size * (0.65 + pressure * 0.75);
+
+      if (padState.tool === 'eraser') {
+        drawPadCtx.globalCompositeOperation = 'destination-out';
+        drawPadCtx.lineWidth = dynamicWidth * 1.4;
+        drawPadCtx.strokeStyle = 'rgba(0,0,0,1)';
+      } else if (padState.tool === 'neon') {
+        drawPadCtx.globalCompositeOperation = 'source-over';
+        drawPadCtx.lineWidth = dynamicWidth;
+        drawPadCtx.strokeStyle = '#ffffff';
+        drawPadCtx.shadowColor = padState.color;
+        drawPadCtx.shadowBlur = 16;
+      } else {
+        drawPadCtx.globalCompositeOperation = 'source-over';
+        drawPadCtx.lineWidth = dynamicWidth;
+        drawPadCtx.strokeStyle = padState.color;
+      }
+
+      drawPadCtx.beginPath();
+      drawPadCtx.moveTo(x1, y1);
+      drawPadCtx.lineTo(x2, y2);
+      drawPadCtx.stroke();
+      drawPadCtx.restore();
+    }
+
+    function exportTrimmedDrawingDataURL() {
+      const w = drawPadCanvas.width;
+      const h = drawPadCanvas.height;
+      const imgData = drawPadCtx.getImageData(0, 0, w, h);
+      const data = imgData.data;
+
+      let minX = w, minY = h, maxX = 0, maxY = 0;
+      let hasPixel = false;
+
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const alpha = data[(y * w + x) * 4 + 3];
+          if (alpha > 15) {
+            hasPixel = true;
+            if (x < minX) minX = x;
+            if (x > maxX) maxX = x;
+            if (y < minY) minY = y;
+            if (y > maxY) maxY = y;
+          }
+        }
+      }
+
+      if (!hasPixel) return null;
+
+      const pad = 12;
+      minX = Math.max(0, minX - pad);
+      minY = Math.max(0, minY - pad);
+      maxX = Math.min(w - 1, maxX + pad);
+      maxY = Math.min(h - 1, maxY + pad);
+
+      const trimW = Math.max(1, maxX - minX + 1);
+      const trimH = Math.max(1, maxY - minY + 1);
+
+      const outCanvas = document.createElement('canvas');
+      outCanvas.width = trimW;
+      outCanvas.height = trimH;
+      outCanvas.getContext('2d').drawImage(drawPadCanvas, minX, minY, trimW, trimH, 0, 0, trimW, trimH);
+      return outCanvas.toDataURL('image/png');
+    }
+
+    function openDrawingStudio() {
+      const studio = document.getElementById('drawingStudio');
+      studio.classList.remove('hidden');
+      studio.classList.add('flex');
+      document.getElementById('btnReturnToPad').classList.add('hidden');
+      document.getElementById('btnReturnToPad').classList.remove('flex');
+      requestAnimationFrame(() => {
+        resizeDrawingCanvases();
+      });
+    }
+
+    function closeDrawingStudio() {
+      const studio = document.getElementById('drawingStudio');
+      studio.classList.add('hidden');
+      studio.classList.remove('flex');
+      if (appState.mode === 'pad') {
+        const retBtn = document.getElementById('btnReturnToPad');
+        retBtn.classList.remove('hidden');
+        retBtn.classList.add('flex');
+      }
+    }
+
+    // =========================================================
+    // 8. UIイベントバインディング
+    // =========================================================
+    // モード選択モーダル
+    document.getElementById('btnModeAquarium').addEventListener('click', () => {
+      appState.mode = 'aquarium';
+      document.getElementById('modeModal').classList.add('hidden');
+      closeDrawingStudio();
+      initAquariumHost();
+      showToast('大画面・水槽モードを起動しました');
+    });
+
+    document.getElementById('btnModePad').addEventListener('click', () => {
+      appState.mode = 'pad';
+      document.getElementById('modeModal').classList.add('hidden');
+      openDrawingStudio();
+    });
+
+    document.getElementById('btnBackToModeSelect').addEventListener('click', () => {
+      document.getElementById('modeModal').classList.remove('hidden');
+    });
+
+    document.getElementById('btnCloseStudio').addEventListener('click', () => {
+      document.getElementById('modeModal').classList.remove('hidden');
+    });
+
+    document.getElementById('btnGoToAquariumFromPad').addEventListener('click', () => {
+      closeDrawingStudio();
+      showToast('水槽画面へ移動しました（画面タップでエサやりできます）');
+    });
+
+    document.getElementById('btnReturnToPad').addEventListener('click', () => {
+      openDrawingStudio();
+    });
+
+    // 環境コントロール
+    document.getElementById('btnToggleTheme').addEventListener('click', () => {
+      appState.deepSeaMode = !appState.deepSeaMode;
+      document.getElementById('themeIcon').textContent = appState.deepSeaMode ? '🌙' : '☀️';
+      document.getElementById('themeLabel').textContent = appState.deepSeaMode ? '深海発光' : '昼の海';
+    });
+
+    document.getElementById('btnToggleCamInteract').addEventListener('click', toggleCameraInteraction);
+
+    document.getElementById('btnToggleSound').addEventListener('click', () => {
+      SoundFX.enabled = !SoundFX.enabled;
+      document.getElementById('soundIcon').textContent = SoundFX.enabled ? '🔊' : '🔇';
+      showToast(SoundFX.enabled ? '効果音をONにしました' : '効果音をOFFにしました');
+    });
+
+    // 右上QRカード＆HUD表示切替
+    document.getElementById('btnToggleSyncCard').addEventListener('click', () => {
+      const body = document.getElementById('syncCardBody');
+      const isHidden = body.classList.toggle('hidden');
+      document.getElementById('syncCardChevron').textContent = isHidden ? '▶' : '▼';
+    });
+
+    document.getElementById('btnCloseSyncBody').addEventListener('click', () => {
+      document.getElementById('syncCardBody').classList.add('hidden');
+      document.getElementById('syncCardChevron').textContent = '▶';
+    });
+
+    document.getElementById('btnCopyRoomLink').addEventListener('click', () => {
+      const shareUrl = `${window.location.origin}${window.location.pathname}?room=${appState.roomCode}`;
+      if (navigator.clipboard) {
+        navigator.clipboard.writeText(shareUrl).then(() => {
+          showToast('連携URLをコピーしました！');
+        });
+      }
+    });
+
+    document.getElementById('btnHideHud').addEventListener('click', () => {
+      document.getElementById('syncCard').classList.add('hidden');
+      document.getElementById('aquariumBottomBar').classList.add('hidden');
+      document.getElementById('btnShowHud').classList.remove('hidden');
+    });
+
+    document.getElementById('btnShowHud').addEventListener('click', () => {
+      document.getElementById('syncCard').classList.remove('hidden');
+      document.getElementById('aquariumBottomBar').classList.remove('hidden');
+      document.getElementById('btnShowHud').classList.add('hidden');
+    });
+
+    // 管理者認証モーダル
+    function requestAdminAccess(actionType) {
+      appState.pendingAdminAction = actionType;
+      if (appState.adminUnlocked) {
+        if (actionType === 'aquarium_panel') {
+          document.getElementById('adminPanelBody').classList.toggle('hidden');
+          renderActiveFishList();
+          renderPendingQueue();
+        } else if (actionType === 'pad_panel') {
+          openPadAdminModal();
+        }
+        return;
+      }
+      document.getElementById('adminPasswordInput').value = '';
+      document.getElementById('adminAuthError').classList.add('hidden');
+      const modal = document.getElementById('adminAuthModal');
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+      setTimeout(() => document.getElementById('adminPasswordInput').focus(), 50);
+    }
+
+    document.getElementById('btnToggleAdminPanel').addEventListener('click', () => {
+      requestAdminAccess('aquarium_panel');
+    });
+
+    document.getElementById('btnPadAdminModal').addEventListener('click', () => {
+      requestAdminAccess('pad_panel');
+    });
+
+    document.getElementById('btnCancelAdminAuth').addEventListener('click', () => {
+      const modal = document.getElementById('adminAuthModal');
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+    });
+
+    function verifyAdminPassword() {
+      const val = document.getElementById('adminPasswordInput').value.trim();
+      if (val === ADMIN_PASSWORD) {
+        appState.adminUnlocked = true;
+        document.getElementById('adminLockIcon').textContent = '🔓';
+        document.getElementById('padAdminLockIcon').textContent = '🔓';
+        const modal = document.getElementById('adminAuthModal');
+        modal.classList.add('hidden');
+        modal.classList.remove('flex');
+        showToast('管理者ロックを解除しました');
+
+        if (appState.pendingAdminAction === 'aquarium_panel') {
+          document.getElementById('adminPanelBody').classList.remove('hidden');
+          renderActiveFishList();
+          renderPendingQueue();
+        } else if (appState.pendingAdminAction === 'pad_panel') {
+          openPadAdminModal();
+        }
+      } else {
+        document.getElementById('adminAuthError').classList.remove('hidden');
+      }
+    }
+
+    document.getElementById('btnSubmitAdminAuth').addEventListener('click', verifyAdminPassword);
+    document.getElementById('adminPasswordInput').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') verifyAdminPassword();
+    });
+
+    document.getElementById('btnLockAdmin').addEventListener('click', () => {
+      appState.adminUnlocked = false;
+      document.getElementById('adminLockIcon').textContent = '🔒';
+      document.getElementById('padAdminLockIcon').textContent = '🔒';
+      document.getElementById('adminPanelBody').classList.add('hidden');
+      setTapDeleteMode(false);
+      showToast('管理者パネルをロックしました');
+    });
+
+    document.getElementById('btnCloseAdminBody').addEventListener('click', () => {
+      document.getElementById('adminPanelBody').classList.add('hidden');
+    });
+
+    document.getElementById('btnPadLockAdmin').addEventListener('click', () => {
+      appState.adminUnlocked = false;
+      document.getElementById('adminLockIcon').textContent = '🔒';
+      document.getElementById('padAdminLockIcon').textContent = '🔒';
+      closePadAdminModal();
+      showToast('管理者パネルをロックしました');
+    });
+
+    document.getElementById('btnClosePadAdminModal').addEventListener('click', closePadAdminModal);
+
+    // 管理者：自動許可・共食い設定
+    document.getElementById('autoApproveToggle').addEventListener('change', (e) => {
+      applyAutoApproveState(e.target.checked);
+      if (appState.autoApprove && appState.pendingSubmissions.length > 0) {
+        const queued = [...appState.pendingSubmissions];
+        appState.pendingSubmissions = [];
+        renderPendingQueue();
+        queued.forEach(item => approveAndReleaseCreature(item));
+      }
+      syncAdminStateToPeers();
+    });
+
+    document.getElementById('padAutoApproveToggle').addEventListener('change', (e) => {
+      applyAutoApproveState(e.target.checked);
+      broadcastToPeers({ type: 'ADMIN_SET_AUTO_APPROVE', enabled: appState.autoApprove });
+    });
+
+    document.getElementById('cannibalismToggle').addEventListener('change', (e) => {
+      applyCannibalismState(e.target.checked);
+      syncAdminStateToPeers();
+      showToast(appState.cannibalismEnabled ? '🦈 共食いモードがONになりました' : '共食いモードをOFFにしました');
+    });
+
+    document.getElementById('padCannibalismToggle').addEventListener('change', (e) => {
+      applyCannibalismState(e.target.checked);
+      broadcastToPeers({ type: 'ADMIN_SET_CANNIBALISM', enabled: appState.cannibalismEnabled });
+      showToast(appState.cannibalismEnabled ? '🦈 共食いモードONを送信しました' : '共食いモードOFFを送信しました');
+    });
+
+    // 管理者：水槽リセット（2段階確認）
+    let resetConfirmTimer = null;
+    let resetArmed = false;
+    document.getElementById('btnAdminResetFish').addEventListener('click', () => {
+      const label = document.getElementById('adminResetBtnLabel');
+      if (!resetArmed) {
+        resetArmed = true;
+        label.textContent = '⚠️ 本当にリセットする（もう一度押す）';
+        clearTimeout(resetConfirmTimer);
+        resetConfirmTimer = setTimeout(() => {
+          resetArmed = false;
+          label.textContent = '水槽を初期状態にリセットする';
+        }, 4000);
+      } else {
+        resetArmed = false;
+        clearTimeout(resetConfirmTimer);
+        label.textContent = '水槽を初期状態にリセットする';
+        resetAquariumState(true);
+      }
+    });
+
+    let padResetConfirmTimer = null;
+    let padResetArmed = false;
+    document.getElementById('btnPadAdminResetFish').addEventListener('click', () => {
+      const label = document.getElementById('padAdminResetBtnLabel');
+      if (!padResetArmed) {
+        padResetArmed = true;
+        label.textContent = '⚠️ 本当にリセットする（もう一度押す）';
+        clearTimeout(padResetConfirmTimer);
+        padResetConfirmTimer = setTimeout(() => {
+          padResetArmed = false;
+          label.textContent = '水槽を初期状態にリセットする';
+        }, 4000);
+      } else {
+        padResetArmed = false;
+        clearTimeout(padResetConfirmTimer);
+        label.textContent = '水槽を初期状態にリセットする';
+        broadcastToPeers({ type: 'RESET_AQUARIUM' });
+        showToast('水槽のリセット指示を送信しました');
+      }
+    });
+
+    // 管理者：タップ削除モード
+    document.getElementById('btnToggleTapDelete').addEventListener('click', () => {
+      setTapDeleteMode(!appState.tapDeleteMode);
+    });
+    document.getElementById('btnExitDeleteMode').addEventListener('click', () => {
+      setTapDeleteMode(false);
+    });
+
+    // 管理者：画像直接アップロード
+    let adminSelectedImageDataURL = null;
+    document.getElementById('btnAdminSelectImage').addEventListener('click', () => {
+      document.getElementById('adminUploadInput').click();
+    });
+
+    document.getElementById('adminUploadInput').addEventListener('change', (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      document.getElementById('adminUploadFileName').textContent = file.name;
+
+      const reader = new FileReader();
+      reader.onload = (ev) => {
+        const img = new Image();
+        img.onload = () => {
+          const w = img.naturalWidth;
+          const h = img.naturalHeight;
+          const off = document.createElement('canvas');
+          off.width = w;
+          off.height = h;
+          const ctx = off.getContext('2d');
+          ctx.drawImage(img, 0, 0);
+
+          const imgData = ctx.getImageData(0, 0, w, h);
+          const data = imgData.data;
+          const visited = new Uint8Array(w * h);
+          const stack = [];
+          const isNearWhite = (idx) => data[idx] >= 242 && data[idx + 1] >= 242 && data[idx + 2] >= 242;
+
+          for (let x = 0; x < w; x++) stack.push(x, (h - 1) * w + x);
+          for (let y = 0; y < h; y++) stack.push(y * w, y * w + (w - 1));
+
+          while (stack.length > 0) {
+            const pos = stack.pop();
+            if (visited[pos]) continue;
+            visited[pos] = 1;
+            const idx = pos * 4;
+            if (isNearWhite(idx)) {
+              data[idx + 3] = 0;
+              const px = pos % w;
+              const py = (pos - px) / w;
+              if (px > 0) stack.push(pos - 1);
+              if (px < w - 1) stack.push(pos + 1);
+              if (py > 0) stack.push(pos - w);
+              if (py < h - 1) stack.push(pos + w);
+            }
+          }
+          ctx.putImageData(imgData, 0, 0);
+          adminSelectedImageDataURL = off.toDataURL('image/png');
+          document.getElementById('adminUploadPreviewImg').src = adminSelectedImageDataURL;
+          document.getElementById('adminUploadPreviewWrap').classList.remove('hidden');
+        };
+        img.src = ev.target.result;
+      };
+      reader.readAsDataURL(file);
+    });
+
+    document.getElementById('btnAdminSubmitImage').addEventListener('click', () => {
+      if (!adminSelectedImageDataURL) {
+        showToast('先に画像ファイルを選択してください');
+        return;
+      }
+      const name = document.getElementById('adminUploadName').value.trim();
+      const swimType = document.getElementById('adminUploadSwimType').value;
+      approveAndReleaseCreature({
+        imageData: adminSelectedImageDataURL,
+        swimType,
+        name
+      });
+      syncAdminStateToPeers();
+      adminSelectedImageDataURL = null;
+      document.getElementById('adminUploadInput').value = '';
+      document.getElementById('adminUploadFileName').textContent = '画像ファイルを選択...';
+      document.getElementById('adminUploadPreviewWrap').classList.add('hidden');
+      document.getElementById('adminUploadName').value = '';
+    });
+
+    // お絵かきスタジオ：ツール選択
+    document.querySelectorAll('.tool-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        padState.tool = btn.dataset.tool;
+        document.querySelectorAll('.tool-btn').forEach(b => {
+          b.classList.remove('active', 'bg-cyan-500', 'text-slate-950', 'font-black', 'shadow');
+          b.classList.add('bg-white/5', 'text-slate-200', 'font-bold');
+        });
+        btn.classList.add('active', 'bg-cyan-500', 'text-slate-950', 'font-black', 'shadow');
+        btn.classList.remove('bg-white/5', 'text-slate-200', 'font-bold');
+      });
+    });
+
+    document.querySelectorAll('.size-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        padState.size = Number(btn.dataset.size);
+        document.querySelectorAll('.size-btn').forEach(b => {
+          b.classList.remove('active', 'bg-white/20', 'text-white');
+          b.classList.add('text-slate-300');
+        });
+        btn.classList.add('active', 'bg-white/20', 'text-white');
+        btn.classList.remove('text-slate-300');
+      });
+    });
+
+    document.querySelectorAll('.pad-color').forEach(btn => {
+      btn.addEventListener('click', () => {
+        padState.color = btn.dataset.color;
+        if (padState.tool === 'eraser') {
+          document.querySelector('.tool-btn[data-tool="pen"]').click();
+        }
+        document.querySelectorAll('.pad-color').forEach(b => {
+          b.classList.remove('ring-2', 'ring-white', 'scale-110');
+        });
+        btn.classList.add('ring-2', 'ring-white', 'scale-110');
+      });
+    });
+
+    document.querySelectorAll('.guide-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        padState.guide = btn.dataset.guide;
+        document.querySelectorAll('.guide-btn').forEach(b => {
+          b.classList.remove('active', 'bg-cyan-500', 'text-slate-950');
+          b.classList.add('text-slate-200');
+        });
+        btn.classList.add('active', 'bg-cyan-500', 'text-slate-950');
+        btn.classList.remove('text-slate-200');
+        renderGuideOverlay();
+      });
+    });
+
+    document.querySelectorAll('.swim-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        padState.swimType = btn.dataset.swim;
+        document.querySelectorAll('.swim-btn').forEach(b => {
+          b.classList.remove('active', 'bg-cyan-500', 'text-slate-950', 'font-black');
+          b.classList.add('text-slate-300', 'font-bold');
+        });
+        btn.classList.add('active', 'bg-cyan-500', 'text-slate-950', 'font-black');
+        btn.classList.remove('text-slate-300', 'font-bold');
+      });
+    });
+
+    document.getElementById('btnUndo').addEventListener('click', undoPadHistory);
+
+    document.getElementById('btnClearPad').addEventListener('click', () => {
+      savePadHistory();
+      drawPadCtx.clearRect(0, 0, drawPadCanvas.width, drawPadCanvas.height);
+    });
+
+    document.getElementById('btnConnectRoom').addEventListener('click', () => {
+      connectToAquariumRoom(document.getElementById('targetRoomInput').value);
+    });
+
+    // 海へ泳がせる！（送信）
+    document.getElementById('btnSendToOcean').addEventListener('click', () => {
+      const trimmedDataURL = exportTrimmedDrawingDataURL();
+      if (!trimmedDataURL) {
+        showToast('キャンバスに絵を描いてから送信してね！');
+        return;
+      }
+
+      const name = document.getElementById('creatureNameInput').value.trim();
+      const creatureId = 'c-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6);
+      const payload = {
+        creatureId,
+        senderId: clientId,
+        imageData: trimmedDataURL,
+        swimType: padState.swimType,
+        name
+      };
+
+      appState.mySentCreatures.push({
+        creatureId,
+        imageData: trimmedDataURL,
+        swimType: padState.swimType,
+        name
+      });
+      renderMySentFishList();
+
+      broadcastToPeers({ type: 'NEW_CREATURE', payload });
+      SoundFX.playBubbleSplash();
+      showToast('🌊 海へ送り出しました！水槽を見てみよう！');
+
+      // キャンバスをリセット
+      savePadHistory();
+      drawPadCtx.clearRect(0, 0, drawPadCanvas.width, drawPadCanvas.height);
+      document.getElementById('creatureNameInput').value = '';
+    });
+
+    // =========================================================
+    // 9. 初期化＆URLパラメータ（QRコード経由アクセス）自動判定
+    // =========================================================
+    let appInitialized = false;
+    function bootApp() {
+      if (appInitialized) return;
+      appInitialized = true;
+
+      try {
+        resizeAquariumCanvas();
+        initBubbles();
+        createSampleCreatures();
+        requestAnimationFrame(renderAquariumLoop);
+      } catch (e) {
+        console.error('Aquarium boot error:', e);
+      }
+
+      const params = new URLSearchParams(window.location.search);
+      const roomParam = params.get('room');
+      if (roomParam && roomParam.trim().length === 4) {
+        appState.mode = 'pad';
+        document.getElementById('modeModal').classList.add('hidden');
+        openDrawingStudio();
+        connectToAquariumRoom(roomParam);
+      }
+    }
+
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', bootApp);
+    } else {
+      bootApp();
+    }
+    window.addEventListener('load', bootApp);
+  </script>
+</body>
+</html>
