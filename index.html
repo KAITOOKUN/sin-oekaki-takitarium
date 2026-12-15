@@ -10,10 +10,14 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700&family=Zen+Maru+Gothic:wght@500;700;900&display=swap" rel="stylesheet" />
-  <!-- PeerJS (補助P2P通信用) -->
+  <!-- PeerJS (2台間直接通信バックアップ用) -->
   <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
   <!-- QRCode.js (iPad連携用QRコード自動生成) -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+  <!-- Firebase SDK (compat: 別Wi-Fi・モバイル回線間の高速リアルタイム同期用) -->
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
 
   <style>
     :root {
@@ -136,7 +140,7 @@
       <!-- 展開されるQRコード＆接続案内パネル（コンパクトサイズ・初期から表示） -->
       <div id="syncCardBody" class="w-52 sm:w-56 bg-slate-900/85 backdrop-blur-xl border border-cyan-300/25 rounded-2xl p-3 shadow-2xl text-center space-y-2 transition-all">
         <div class="flex items-center justify-between">
-          <p class="text-[11px] font-bold text-cyan-200">📱 iPad連携</p>
+          <p class="text-[11px] font-bold text-cyan-200">📱 iPad・スマホ連携</p>
           <button id="btnCloseSyncBody" class="text-[10px] text-slate-400 hover:text-white px-1.5 py-0.5 rounded bg-white/5">✕ 閉じる</button>
         </div>
         <div id="qrCodeBox" class="bg-white p-2 rounded-xl w-28 h-28 mx-auto flex items-center justify-center shadow-inner">
@@ -147,7 +151,7 @@
           <span id="roomCodeLarge" class="font-mono text-sm font-black tracking-widest text-cyan-300">----</span>
         </div>
         <p id="peerConnectionInfo" class="text-[10px] text-slate-300 leading-snug">
-          iPadでQRを読み取るか、4桁IDを入力して接続します。
+          別Wi-Fi・4G/5G回線からもQRまたは4桁IDで接続できます。
         </p>
         <button id="btnCopyRoomLink" class="w-full py-1 px-2.5 rounded-lg bg-white/10 hover:bg-white/15 text-[10px] font-bold text-cyan-200 transition active:scale-95">
           🔗 連携URLをコピー
@@ -478,7 +482,7 @@
     <div class="max-w-xl w-full bg-slate-900/95 border border-cyan-300/25 rounded-3xl p-6 sm:p-8 shadow-2xl space-y-6 text-center">
       <div class="space-y-2">
         <div class="inline-flex items-center gap-2 bg-cyan-500/15 border border-cyan-400/30 px-3.5 py-1 rounded-full text-xs font-bold text-cyan-300">
-          <span>🐠 iPad × 大画面インタラクティブ水族館</span>
+          <span>🐠 iPad・スマホ × 大画面インタラクティブ水族館</span>
         </div>
         <h2 class="text-2xl sm:text-4xl font-black text-white tracking-tight">
           お絵かき多北リウムへようこそ！
@@ -496,7 +500,7 @@
             <span class="text-3xl block">🖥️</span>
             <h3 class="text-base font-black text-white">大画面・水槽にする</h3>
             <p class="text-xs text-slate-300 leading-relaxed">
-              プロジェクターやモニター用。QRコードを表示し、iPadから送られた絵を泳がせます。
+              プロジェクターやモニター用。QRコードを表示し、iPadやスマホから送られた絵を泳がせます。
             </p>
           </div>
           <span class="mt-4 inline-block text-xs font-bold text-emerald-300 group-hover:translate-x-1 transition-transform">水槽を開く →</span>
@@ -506,9 +510,9 @@
         <button id="btnModePad" class="group flex flex-col justify-between p-5 rounded-2xl bg-white/5 hover:bg-white/10 border border-white/15 hover:border-amber-400/50 transition-all active:scale-98">
           <div class="space-y-2">
             <span class="text-3xl block">📱</span>
-            <h3 class="text-base font-black text-white">iPadお絵かき専用</h3>
+            <h3 class="text-base font-black text-white">iPad・スマホお絵かき専用</h3>
             <p class="text-xs text-slate-300 leading-relaxed">
-              大画面の水槽に絵を送るためのiPad専用キャンバスを開きます。
+              大画面の水槽に絵を送るための専用キャンバスを開きます（別Wi-Fi・4G/5G回線対応）。
             </p>
           </div>
           <span class="mt-4 inline-block text-xs font-bold text-amber-300 group-hover:translate-x-1 transition-transform">パッドを開く →</span>
@@ -641,20 +645,28 @@
     </div>
   </div>
 
-  <script type="module">
-    import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js';
-    import { getAuth, signInAnonymously, signInWithCustomToken } from 'https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js';
-    import { getFirestore, doc, setDoc, deleteDoc, onSnapshot, collection } from 'https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js';
-
+  <script>
     /**
      * お絵かき多北リウム (Interactive Digital Aquarium)
-     * - Firebase Firestore リアルタイム同期対応（異なるWi-Fi・モバイル回線間でも高速連携）
+     * - Firebase Firestore リアルタイム同期（別Wi-Fi・4G/5G回線対応）
+     * - PeerJS + BroadcastChannel ハイブリッド併用＆重複受信防止
      * - Apple Pencil / タッチ筆圧対応お絵かきキャンバス
      * - 管理者承認フロー＆1匹ずつ個別削除＆リセットボタン（パスワード: 0920）
-     * - 初期メンバー5匹（クマノミくん・ぷかぷかクラゲ・アオウミガメ・ぶつみん・問いフクロウ）
      */
 
     const ADMIN_PASSWORD = '0920';
+
+    // =========================================================
+    // 0. ご自身の Firebase プロジェクト設定
+    // =========================================================
+    const MY_FIREBASE_CONFIG = {
+      apiKey: "AIzaSyAdonZSGfF4G89o1G7x62KObQ-Eu7ZrM6s",
+      authDomain: "sinoekakitakitariumu.firebaseapp.com",
+      projectId: "sinoekakitakitariumu",
+      storageBucket: "sinoekakitakitariumu.firebasestorage.app",
+      messagingSenderId: "1042844804802",
+      appId: "1:1042844804802:web:2616f3ce4298291e883d5b"
+    };
 
     // =========================================================
     // 1. サウンドエフェクト (Web Audio API 合成音)
@@ -741,7 +753,6 @@
       handAttractor: null
     };
 
-    // トースト表示
     let toastTimeout = null;
     function showToast(msg) {
       const el = document.getElementById('toast');
@@ -756,156 +767,198 @@
     }
 
     // =========================================================
-    // 3. Firebase Firestore + マルチ経路リアルタイム通信エンジン
-    //    ※ 同一Wi-Fiでも別Wi-Fi・4G/5G回線でも即時同期
+    // 3. Firebase Firestore + PeerJS + BroadcastChannel 同期エンジン
     // =========================================================
-    const MY_FIREBASE_CONFIG = {
-      apiKey: "AIzaSyAdonZSGfF4G89o1G7x62KObQ-Eu7ZrM6s",
-      authDomain: "sinoekakitakitariumu.firebaseapp.com",
-      projectId: "sinoekakitakitariumu",
-      storageBucket: "sinoekakitakitariumu.firebasestorage.app",
-      messagingSenderId: "1042844804802",
-      appId: "1:1042844804802:web:2616f3ce4298291e883d5b",
-      measurementId: "G-YCWTFV1BPZ"
-    };
-
-    const appId = typeof __app_id !== 'undefined' ? __app_id : 'oekaki-takita-rium';
     let fbDb = null;
     let fbAuth = null;
-    let fbUser = null;
-    let fbReadyPromise = null;
-    let fbUnsubscribes = [];
+    let fbReady = false;
+    const fbAppId = (typeof __app_id !== 'undefined' && __app_id) ? __app_id : 'oekaki-takitarium';
+    const fbUnsubscribes = [];
     let subscribedFbRoom = '';
     const processedEventIds = new Set();
+    const receivedCreatureIds = new Set();
 
     function initFirebaseBackend() {
-      if (fbReadyPromise) return fbReadyPromise;
-      fbReadyPromise = (async () => {
-        try {
-          let config = null;
-          if (MY_FIREBASE_CONFIG && MY_FIREBASE_CONFIG.apiKey) {
-            config = MY_FIREBASE_CONFIG;
-          } else if (typeof __firebase_config !== 'undefined' && __firebase_config) {
-            config = typeof __firebase_config === 'string'
-              ? JSON.parse(__firebase_config)
-              : __firebase_config;
-          }
-          if (!config || !config.apiKey) return false;
-
-          const fbApp = initializeApp(config);
-          fbDb = getFirestore(fbApp);
-
-          try {
-            fbAuth = getAuth(fbApp);
-            if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
-              await signInWithCustomToken(fbAuth, __initial_auth_token);
-            } else {
-              await signInAnonymously(fbAuth);
-            }
-            fbUser = fbAuth.currentUser;
-          } catch (authErr) {
-            // 承認済みドメイン未登録やSafari制限時でもFirestore直接接続へフォールバック
-            console.warn('Auth skipped, using direct Firestore:', authErr);
-          }
-          return Boolean(fbDb);
-        } catch (err) {
-          console.warn('Firebase init fallback:', err);
-          return false;
-        }
-      })();
-      return fbReadyPromise;
-    }
-
-    function markEventProcessed(evtId) {
-      if (!evtId) return false;
-      if (processedEventIds.has(evtId)) return true;
-      processedEventIds.add(evtId);
-      if (processedEventIds.size > 400) {
-        const first = processedEventIds.values().next().value;
-        processedEventIds.delete(first);
-      }
-      return false;
-    }
-
-    async function sendViaFirebase(roomCode, message) {
-      if (!roomCode || roomCode.length !== 4) return;
-      if (message.type === 'PING' || message.type === 'PONG') return;
-      const ok = await initFirebaseBackend();
-      if (!ok || !fbDb) {
-        if (message.type === 'NEW_CREATURE') {
-          showToast('⚠️ Firebase初期化失敗: 設定を確認してください');
-        }
-        return;
-      }
-
-      const evtId = clientId + '_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
-      markEventProcessed(evtId);
-
+      if (fbReady || typeof firebase === 'undefined') return;
       try {
-        const colName = `oekaki_room_${roomCode}`;
-        const docRef = doc(fbDb, 'artifacts', appId, 'public', 'data', colName, evtId);
-        await setDoc(docRef, {
-          evtId,
-          sender: clientId,
-          createdAt: Date.now(),
-          payloadJson: JSON.stringify(message)
-        });
-        setTimeout(() => {
-          deleteDoc(docRef).catch(() => {});
-        }, 25000);
-      } catch (e) {
-        console.warn('Firebase write error:', e);
-        if (message.type === 'NEW_CREATURE') {
-          showToast('⚠️ 送信エラー(' + (e.code || 'Firestore') + '): ルールを確認してください');
+        const rawConfig = (typeof __firebase_config !== 'undefined' && __firebase_config)
+          ? (typeof __firebase_config === 'string' ? JSON.parse(__firebase_config) : __firebase_config)
+          : MY_FIREBASE_CONFIG;
+
+        if (!rawConfig || !rawConfig.apiKey || !rawConfig.projectId) {
+          console.info('Firebase config not set; using fallback sync');
+          return;
         }
+
+        if (!firebase.apps.length) {
+          firebase.initializeApp(rawConfig);
+        }
+        fbDb = firebase.firestore();
+        fbAuth = firebase.auth();
+        fbReady = true;
+
+        // 匿名認証はバックグラウンドで試行（失敗してもFirestoreルールで直接通信可能）
+        if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+          fbAuth.signInWithCustomToken(__initial_auth_token).catch(() => {});
+        } else {
+          fbAuth.signInAnonymously().catch((err) => {
+            console.warn('Anonymous auth skipped:', err && err.code);
+          });
+        }
+
+        const activeRoom = appState.mode === 'aquarium' ? appState.roomCode : appState.connectedRoomCode;
+        if (activeRoom) {
+          subscribeFirebaseRoom(activeRoom);
+        }
+      } catch (e) {
+        console.warn('Firebase init error:', e);
       }
     }
 
-    async function startFirebaseRoomListener(roomCode) {
-      const cleanCode = (roomCode || '').trim().toUpperCase();
-      if (!cleanCode || cleanCode.length !== 4) return;
-      if (subscribedFbRoom === cleanCode && fbUnsubscribes.length > 0) return;
+    function getRoomDocRef(roomCode) {
+      return fbDb.collection('artifacts').doc(fbAppId)
+        .collection('public').doc('data')
+        .collection('rooms').doc(roomCode);
+    }
 
-      const ok = await initFirebaseBackend();
-      if (!ok || !fbDb) return;
+    function clearFirebaseSubscriptions() {
+      while (fbUnsubscribes.length > 0) {
+        const unsub = fbUnsubscribes.pop();
+        try { if (typeof unsub === 'function') unsub(); } catch (e) {}
+      }
+      subscribedFbRoom = '';
+    }
 
-      fbUnsubscribes.forEach(fn => { try { fn(); } catch (e) {} });
-      fbUnsubscribes = [];
-      subscribedFbRoom = cleanCode;
+    async function sendFirebaseEvent(roomCode, message) {
+      if (!fbDb || !roomCode) return false;
+      try {
+        const eventId = 'ev-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
+        processedEventIds.add(eventId);
+        await getRoomDocRef(roomCode).collection('events').doc(eventId).set({
+          senderId: clientId,
+          type: message.type,
+          payloadJson: JSON.stringify(message),
+          createdAt: Date.now()
+        });
+        return true;
+      } catch (e) {
+        console.warn('Firebase event send failed:', e);
+        if (message && message.type === 'NEW_CREATURE') {
+          showToast('⚠️ 送信エラー：Firebaseのルール設定を確認してください');
+        }
+        return false;
+      }
+    }
 
-      const colName = `oekaki_room_${cleanCode}`;
-      const colRef = collection(fbDb, 'artifacts', appId, 'public', 'data', colName);
-      const listenStartTime = Date.now() - 5000;
+    async function syncRoomStateToFirestore() {
+      if (!fbDb || appState.mode !== 'aquarium' || !appState.roomCode) return;
+      try {
+        const activeCreatures = appState.creatures.map(c => ({
+          id: c.id,
+          name: c.name || '',
+          swimType: c.swimType || 'fish',
+          imageData: c.dataURL || (c.img ? c.img.src : '')
+        }));
+        const pendingLite = appState.pendingSubmissions.map(s => ({
+          id: s.id,
+          creatureId: s.creatureId || '',
+          name: s.name || '',
+          swimType: s.swimType || 'fish',
+          timestamp: s.timestamp || '',
+          imageData: s.imageData || ''
+        }));
 
-      const unsub = onSnapshot(colRef, (snapshot) => {
-        if (appState.mode === 'pad') {
+        await getRoomDocRef(appState.roomCode).set({
+          autoApprove: appState.autoApprove,
+          cannibalismEnabled: appState.cannibalismEnabled,
+          activeCreaturesJson: JSON.stringify(activeCreatures),
+          pendingSubmissionsJson: JSON.stringify(pendingLite),
+          updatedAt: Date.now()
+        }, { merge: true });
+      } catch (e) {
+        console.warn('Firestore state sync failed:', e);
+      }
+    }
+
+    function subscribeFirebaseRoom(roomCode) {
+      if (!fbDb || !roomCode) return;
+      if (subscribedFbRoom === roomCode) return;
+      clearFirebaseSubscriptions();
+      subscribedFbRoom = roomCode;
+
+      const roomRef = getRoomDocRef(roomCode);
+      const joinTime = Date.now() - 3000;
+
+      // 1. イベント監視（新規投稿・削除・エサやり・管理操作）
+      const unsubEvents = roomRef.collection('events')
+        .where('createdAt', '>=', joinTime)
+        .onSnapshot((snapshot) => {
+          snapshot.docChanges().forEach((change) => {
+            if (change.type !== 'added') return;
+            const docId = change.doc.id;
+            if (processedEventIds.has(docId)) return;
+            processedEventIds.add(docId);
+
+            const data = change.doc.data();
+            if (!data || data.senderId === clientId) return;
+
+            try {
+              const msg = JSON.parse(data.payloadJson);
+              handleIncomingSyncMessage(msg, null);
+            } catch (e) {}
+
+            // 大画面側は処理済みの古いイベントをクリーンアップ
+            if (appState.mode === 'aquarium') {
+              setTimeout(() => {
+                change.doc.ref.delete().catch(() => {});
+              }, 8000);
+            }
+          });
+        }, (err) => {
+          console.warn('Firestore events listener warning:', err);
+        });
+      fbUnsubscribes.push(unsubEvents);
+
+      // 2. iPad側は水槽の最新状態（生きもの一覧・承認待ち・設定）をリアルタイム監視
+      if (appState.mode === 'pad') {
+        const unsubState = roomRef.onSnapshot((docSnap) => {
+          if (!docSnap.exists) return;
+          const d = docSnap.data();
+          if (!d) return;
+
           const statusEl = document.getElementById('padConnectionStatus');
           if (statusEl) {
-            statusEl.textContent = `✅ Firebaseリアルタイム接続完了！[${cleanCode}]`;
+            statusEl.textContent = `✅ ルーム [${roomCode}] にリアルタイム接続完了！`;
           }
-        }
-        snapshot.docChanges().forEach((change) => {
-          if (change.type !== 'added') return;
-          const d = change.doc.data();
-          if (!d || !d.evtId || d.sender === clientId) return;
-          if (d.createdAt && d.createdAt < listenStartTime) return;
-          if (markEventProcessed(d.evtId)) return;
-          try {
-            const msg = JSON.parse(d.payloadJson);
-            handleIncomingSyncMessage(msg, null);
-          } catch (e) {}
-        });
-      }, (err) => {
-        console.warn('Firebase snapshot error:', err);
-      });
 
-      fbUnsubscribes.push(unsub);
+          if (typeof d.autoApprove !== 'undefined') applyAutoApproveState(d.autoApprove);
+          if (typeof d.cannibalismEnabled !== 'undefined') applyCannibalismState(d.cannibalismEnabled);
+
+          if (d.pendingSubmissionsJson) {
+            try {
+              appState.pendingSubmissions = JSON.parse(d.pendingSubmissionsJson);
+            } catch (e) {}
+          }
+          if (d.activeCreaturesJson) {
+            try {
+              const list = JSON.parse(d.activeCreaturesJson);
+              appState.remoteFishList = list;
+              syncPadAquariumCreatures(list);
+            } catch (e) {}
+          }
+          renderPendingQueue();
+          renderPadRemoteAdminModal();
+        }, (err) => {
+          console.warn('Firestore room listener warning:', err);
+        });
+        fbUnsubscribes.push(unsubState);
+      } else if (appState.mode === 'aquarium') {
+        syncRoomStateToFirestore();
+      }
     }
 
-    // 補助経路（HTTPSリレー + PeerJS + BroadcastChannel）
+    // PeerJS & BroadcastChannel（ローカル・直接通信併用）
     const PEER_PREFIX = 'oekaki-takita-aquarium-';
-    const RELAY_BASE_URL = 'https://ntfy.sh';
-    const RELAY_TOPIC_PREFIX = 'oekaki_takita_v2_';
     const PEER_CONFIG = {
       debug: 0,
       config: {
@@ -919,61 +972,9 @@
     let hostConnections = [];
     let clientConnection = null;
     let reconnectTimer = null;
-    let relayEventSource = null;
-    let activeRelayRoom = '';
+    let connectAttemptTimer = null;
+    let keepAliveTimer = null;
     const bc = ('BroadcastChannel' in window) ? new BroadcastChannel('oekaki_takita_sync') : null;
-
-    function getActiveRoomCode() {
-      return (appState.mode === 'aquarium' ? appState.roomCode : appState.connectedRoomCode) || '';
-    }
-
-    function sendViaCloudRelay(roomCode, message) {
-      if (!roomCode || roomCode.length !== 4) return;
-      if (message.type === 'PING' || message.type === 'PONG') return;
-      const bodyStr = JSON.stringify({ _msgId: clientId + '-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7), _sender: clientId, data: message });
-      if (bodyStr.length > 3800) return;
-      const parsed = JSON.parse(bodyStr);
-      markEventProcessed(parsed._msgId);
-      fetch(`${RELAY_BASE_URL}/${RELAY_TOPIC_PREFIX}${roomCode}`, {
-        method: 'POST',
-        body: bodyStr
-      }).catch(() => {});
-    }
-
-    function startCloudRelayListener(roomCode) {
-      const cleanCode = (roomCode || '').trim().toUpperCase();
-      if (!cleanCode || cleanCode.length !== 4) return;
-      if (activeRelayRoom === cleanCode && relayEventSource && relayEventSource.readyState !== 2) return;
-      if (relayEventSource) {
-        try { relayEventSource.close(); } catch (e) {}
-        relayEventSource = null;
-      }
-      activeRelayRoom = cleanCode;
-      try {
-        const es = new EventSource(`${RELAY_BASE_URL}/${RELAY_TOPIC_PREFIX}${cleanCode}/sse`);
-        relayEventSource = es;
-        es.onopen = () => {
-          if (appState.mode === 'pad') {
-            const statusEl = document.getElementById('padConnectionStatus');
-            if (statusEl) {
-              statusEl.textContent = `✅ 大画面水槽 [${cleanCode}] と接続完了！（別Wi-Fi対応）`;
-            }
-            broadcastToPeers({ type: 'REQUEST_SYNC' });
-          }
-        };
-        es.onmessage = (event) => {
-          try {
-            const wrapper = JSON.parse(event.data);
-            if (!wrapper || !wrapper.message) return;
-            const payload = JSON.parse(wrapper.message);
-            if (!payload || !payload.data || !payload._msgId) return;
-            if (payload._sender === clientId) return;
-            if (markEventProcessed(payload._msgId)) return;
-            handleIncomingSyncMessage(payload.data, null);
-          } catch (e) {}
-        };
-      } catch (e) {}
-    }
 
     function broadcastToPeers(message, targetConn = null) {
       if (targetConn && targetConn.open) {
@@ -989,10 +990,9 @@
       if (bc) {
         bc.postMessage(message);
       }
-      const roomCode = getActiveRoomCode();
-      if (roomCode) {
-        sendViaFirebase(roomCode, message);
-        sendViaCloudRelay(roomCode, message);
+      const targetRoom = appState.mode === 'aquarium' ? appState.roomCode : appState.connectedRoomCode;
+      if (targetRoom && message && message.type !== 'PING' && message.type !== 'PONG') {
+        sendFirebaseEvent(targetRoom, message);
       }
     }
 
@@ -1036,21 +1036,30 @@
       if (h2) { h2.textContent = text; h2.className = cls; }
     }
 
-    function syncAdminStateToPeers(targetConn = null, includeImages = false) {
+    function syncAdminStateToPeers(targetConn = null) {
       if (appState.mode !== 'aquarium') return;
       const activeCreatures = appState.creatures.map(c => ({
         id: c.id,
         name: c.name || '',
         swimType: c.swimType || 'fish',
-        imageData: includeImages ? (c.dataURL || (c.img ? c.img.src : '')) : ''
+        imageData: c.dataURL || (c.img ? c.img.src : '')
       }));
-      broadcastToPeers({
+      const syncMsg = {
         type: 'ADMIN_STATE_SYNC',
         autoApprove: appState.autoApprove,
         cannibalismEnabled: appState.cannibalismEnabled,
-        pendingSubmissions: includeImages ? appState.pendingSubmissions : appState.pendingSubmissions.map(s => ({ ...s, imageData: '' })),
+        pendingSubmissions: appState.pendingSubmissions,
         activeCreatures
-      }, targetConn);
+      };
+      if (targetConn && targetConn.open) {
+        targetConn.send(syncMsg);
+      } else {
+        hostConnections.forEach(conn => {
+          if (conn && conn.open) conn.send(syncMsg);
+        });
+        if (bc) bc.postMessage(syncMsg);
+      }
+      syncRoomStateToFirestore();
     }
 
     function syncPadAquariumCreatures(activeCreatures) {
@@ -1072,11 +1081,12 @@
     function resetAquariumState(notifyPeers = true) {
       appState.creatures = [];
       appState.foods = [];
+      receivedCreatureIds.clear();
       createSampleCreatures();
       showToast('水槽を初期状態にリセットしました');
       if (notifyPeers) {
         broadcastToPeers({ type: 'AQUARIUM_RESET_DONE' });
-        setTimeout(() => syncAdminStateToPeers(null, true), 250);
+        setTimeout(() => syncAdminStateToPeers(), 300);
       }
     }
 
@@ -1118,26 +1128,17 @@
         }
       } else if (data.type === 'REQUEST_SYNC') {
         if (appState.mode === 'aquarium') {
-          syncAdminStateToPeers(conn, true);
+          syncAdminStateToPeers(conn);
         }
       } else if (data.type === 'ADMIN_STATE_SYNC') {
         if (typeof data.autoApprove !== 'undefined') applyAutoApproveState(data.autoApprove);
         if (typeof data.cannibalismEnabled !== 'undefined') applyCannibalismState(data.cannibalismEnabled);
         if (Array.isArray(data.pendingSubmissions)) {
-          const prevMap = new Map(appState.pendingSubmissions.map(s => [s.id, s.imageData]));
-          appState.pendingSubmissions = data.pendingSubmissions.map(s => ({
-            ...s,
-            imageData: s.imageData || prevMap.get(s.id) || ''
-          }));
+          appState.pendingSubmissions = data.pendingSubmissions;
         }
         if (Array.isArray(data.activeCreatures)) {
-          const prevFishMap = new Map((appState.remoteFishList || []).map(c => [c.id, c.imageData]));
-          const sentMap = new Map((appState.mySentCreatures || []).map(c => [c.creatureId, c.imageData]));
-          appState.remoteFishList = data.activeCreatures.map(c => ({
-            ...c,
-            imageData: c.imageData || prevFishMap.get(c.id) || sentMap.get(c.id) || ''
-          }));
-          syncPadAquariumCreatures(appState.remoteFishList);
+          appState.remoteFishList = data.activeCreatures;
+          syncPadAquariumCreatures(data.activeCreatures);
         }
         renderPendingQueue();
         renderPadRemoteAdminModal();
@@ -1209,8 +1210,9 @@
       document.getElementById('roomCodeDisplay').textContent = appState.roomCode;
       document.getElementById('roomCodeLarge').textContent = appState.roomCode;
 
-      startFirebaseRoomListener(appState.roomCode);
-      startCloudRelayListener(appState.roomCode);
+      if (fbReady) {
+        subscribeFirebaseRoom(appState.roomCode);
+      }
 
       const qrBox = document.getElementById('qrCodeBox');
       const infoEl = document.getElementById('peerConnectionInfo');
@@ -1226,48 +1228,50 @@
           <div class="p-1.5 text-center space-y-0.5">
             <span class="text-base block">⚠️</span>
             <p class="text-[9px] font-bold text-slate-800 leading-tight">プレビュー表示中</p>
-            <p class="text-[8px] text-slate-600 leading-tight">公開URLでQRが表示されます</p>
+            <p class="text-[8px] text-slate-600 leading-tight">GitHub等で公開するとQRが出ます</p>
           </div>
         `;
-        infoEl.textContent = '別Wi-Fi・モバイル回線からも4桁IDで接続できます。';
-        document.getElementById('peerStatusDot').className = 'w-2 h-2 rounded-full bg-emerald-400 animate-pulse';
-        return;
-      }
-
-      const shareUrl = `${window.location.origin}${window.location.pathname}?room=${appState.roomCode}`;
-      if (typeof QRCode !== 'undefined') {
-        new QRCode(qrBox, {
-          text: shareUrl,
-          width: 96,
-          height: 96,
-          colorDark: '#0f172a',
-          colorLight: '#ffffff',
-          correctLevel: QRCode.CorrectLevel.M
-        });
-      }
-
-      infoEl.textContent = '別Wi-Fi・スマホ回線からでもQR/4桁IDで接続できます。';
-
-      if (typeof Peer !== 'undefined') {
-        if (peer) {
-          try { peer.destroy(); } catch (e) {}
-        }
-        try {
-          peer = new Peer(PEER_PREFIX + appState.roomCode, PEER_CONFIG);
-          peer.on('connection', (conn) => {
-            hostConnections.push(conn);
-            conn.on('open', () => {
-              syncAdminStateToPeers(conn, true);
-            });
-            conn.on('data', (data) => {
-              handleIncomingSyncMessage(data, conn);
-            });
-            conn.on('close', () => {
-              hostConnections = hostConnections.filter(c => c !== conn);
-            });
+        infoEl.textContent = '同ブラウザの別タブでも動作します。';
+        document.getElementById('peerStatusDot').className = 'w-2 h-2 rounded-full bg-amber-400';
+      } else {
+        const shareUrl = `${window.location.origin}${window.location.pathname}?room=${appState.roomCode}`;
+        if (typeof QRCode !== 'undefined') {
+          new QRCode(qrBox, {
+            text: shareUrl,
+            width: 96,
+            height: 96,
+            colorDark: '#0f172a',
+            colorLight: '#ffffff',
+            correctLevel: QRCode.CorrectLevel.M
           });
-        } catch (e) {}
+        }
+        infoEl.textContent = '別Wi-Fi・4G/5G回線からもQRまたは4桁IDで接続できます。';
+        document.getElementById('peerStatusDot').className = 'w-2 h-2 rounded-full bg-emerald-400 animate-pulse';
       }
+
+      if (typeof Peer === 'undefined') return;
+
+      if (peer) {
+        try { peer.destroy(); } catch (e) {}
+      }
+
+      try {
+        peer = new Peer(PEER_PREFIX + appState.roomCode, PEER_CONFIG);
+        peer.on('connection', (conn) => {
+          hostConnections.push(conn);
+          conn.on('open', () => {
+            showToast(`端末が接続されました！（直接接続: ${hostConnections.length}台）`);
+            syncAdminStateToPeers(conn);
+          });
+          conn.on('data', (data) => {
+            handleIncomingSyncMessage(data, conn);
+          });
+          conn.on('close', () => {
+            hostConnections = hostConnections.filter(c => c !== conn);
+          });
+        });
+        peer.on('error', () => {});
+      } catch (e) {}
     }
 
     function connectToAquariumRoom(targetCode, isAutoRetry = false) {
@@ -1280,48 +1284,95 @@
       appState.connectedRoomCode = cleanCode;
       document.getElementById('targetRoomInput').value = cleanCode;
       const statusEl = document.getElementById('padConnectionStatus');
-      statusEl.textContent = `✅ 大画面水槽 [${cleanCode}] と接続完了！（別Wi-Fi対応）`;
 
-      startFirebaseRoomListener(cleanCode);
-      startCloudRelayListener(cleanCode);
-
-      if (!isAutoRetry) {
-        showToast(`大画面水槽 [${cleanCode}] に接続しました！`);
+      if (fbReady) {
+        subscribeFirebaseRoom(cleanCode);
+        statusEl.textContent = `✅ ルーム [${cleanCode}] にリアルタイム接続完了！`;
+        if (!isAutoRetry) {
+          showToast(`大画面水槽 [${cleanCode}] に接続しました！`);
+        }
+      } else if (!isAutoRetry) {
+        statusEl.textContent = `⏳ ルーム [${cleanCode}] に接続中...`;
       }
 
-      setTimeout(() => {
-        broadcastToPeers({ type: 'REQUEST_SYNC' });
-      }, 300);
-
-      if (typeof Peer !== 'undefined') {
-        try {
-          if (peer) {
-            try { peer.destroy(); } catch (e) {}
-          }
-          peer = new Peer(PEER_CONFIG);
-          peer.on('open', () => {
-            clientConnection = peer.connect(PEER_PREFIX + cleanCode, { reliable: true });
-            clientConnection.on('open', () => {
-              clientConnection.send({ type: 'REQUEST_SYNC' });
-            });
-            clientConnection.on('data', (data) => {
-              handleIncomingSyncMessage(data, clientConnection);
-            });
-          });
-        } catch (e) {}
+      if (bc) {
+        bc.postMessage({ type: 'REQUEST_SYNC' });
       }
+
+      if (typeof Peer === 'undefined') return;
+
+      if (keepAliveTimer) {
+        clearInterval(keepAliveTimer);
+        keepAliveTimer = null;
+      }
+      if (connectAttemptTimer) {
+        clearTimeout(connectAttemptTimer);
+        connectAttemptTimer = null;
+      }
+
+      const openDataChannel = () => {
+        if (!peer || peer.destroyed) return;
+        if (clientConnection && clientConnection.open) return;
+
+        if (clientConnection && !clientConnection.open) {
+          try { clientConnection.close(); } catch (e) {}
+        }
+
+        clientConnection = peer.connect(PEER_PREFIX + cleanCode, {
+          reliable: true
+        });
+
+        clientConnection.on('open', () => {
+          statusEl.textContent = `✅ 大画面水槽 [${cleanCode}] と接続完了！`;
+          clientConnection.send({ type: 'REQUEST_SYNC' });
+        });
+        clientConnection.on('data', (data) => {
+          handleIncomingSyncMessage(data, clientConnection);
+        });
+        clientConnection.on('error', () => {});
+      };
+
+      if (peer && !peer.destroyed && peer.open) {
+        openDataChannel();
+        return;
+      }
+
+      if (peer) {
+        try { peer.destroy(); } catch (e) {}
+      }
+
+      try {
+        peer = new Peer(PEER_CONFIG);
+        peer.on('open', () => {
+          openDataChannel();
+        });
+        peer.on('error', () => {});
+      } catch (e) {}
     }
 
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible' && appState.mode === 'pad' && appState.connectedRoomCode) {
-        startFirebaseRoomListener(appState.connectedRoomCode);
-        startCloudRelayListener(appState.connectedRoomCode);
-        broadcastToPeers({ type: 'REQUEST_SYNC' });
+        if (fbReady) subscribeFirebaseRoom(appState.connectedRoomCode);
+        if (!clientConnection || !clientConnection.open) {
+          connectToAquariumRoom(appState.connectedRoomCode, true);
+        } else {
+          clientConnection.send({ type: 'REQUEST_SYNC' });
+        }
       }
     });
 
     function receiveCreatureData(payload) {
       if (!payload || !payload.imageData) return;
+
+      // Firebase・PeerJS・BroadcastChannelの複数経路から同時に届いた場合の重複（2匹同時出現）を防止
+      if (payload.creatureId) {
+        if (receivedCreatureIds.has(payload.creatureId)) return;
+        receivedCreatureIds.add(payload.creatureId);
+        if (receivedCreatureIds.size > 500) {
+          const first = receivedCreatureIds.values().next().value;
+          receivedCreatureIds.delete(first);
+        }
+      }
 
       if (appState.autoApprove) {
         approveAndReleaseCreature(payload);
@@ -1338,7 +1389,7 @@
         };
         appState.pendingSubmissions.push(submission);
         renderPendingQueue();
-        syncAdminStateToPeers(null, true);
+        syncAdminStateToPeers();
         SoundFX.playFeedDrop();
         const label = submission.name ? `「${submission.name}」` : '新しいイラスト';
         showToast(`🛡️ ${label}が届きました！管理者画面で許可してください`);
@@ -1841,7 +1892,7 @@
           ? 70
           : 120 + Math.random() * Math.max(150, aqCanvas.height - 260);
 
-        const speedScale = 0.76;
+        const speedScale = 0.85;
         const baseSpd = (swimType === 'jelly' ? 0.65 : swimType === 'glide' ? 1.25 : 1.85 + Math.random() * 0.9) * speedScale;
         const initVx = dir * (swimType === 'jelly' ? 0.55 : swimType === 'glide' ? 1.1 : 1.7 + Math.random() * 0.9) * speedScale;
 
@@ -3025,6 +3076,7 @@
       drawPadCtx.restore();
     }
 
+    // スマホ高精細画面でも高速・確実に届くよう最大180pxに自動リサイズして書き出し
     function exportTrimmedDrawingDataURL() {
       const w = drawPadCanvas.width;
       const h = drawPadCanvas.height;
@@ -3058,19 +3110,15 @@
       const trimW = Math.max(1, maxX - minX + 1);
       const trimH = Math.max(1, maxY - minY + 1);
 
-      // スマホ・iPadの高精細画面からでも軽量＆高速に同期できるよう最大180pxに最適化
-      const maxOutputDim = 180;
-      const resizeScale = Math.min(1, maxOutputDim / Math.max(trimW, trimH));
-      const outW = Math.max(1, Math.round(trimW * resizeScale));
-      const outH = Math.max(1, Math.round(trimH * resizeScale));
+      const maxOut = 180;
+      const scale = Math.min(1, maxOut / Math.max(trimW, trimH));
+      const outW = Math.max(24, Math.round(trimW * scale));
+      const outH = Math.max(24, Math.round(trimH * scale));
 
       const outCanvas = document.createElement('canvas');
       outCanvas.width = outW;
       outCanvas.height = outH;
-      const outCtx = outCanvas.getContext('2d');
-      outCtx.imageSmoothingEnabled = true;
-      outCtx.imageSmoothingQuality = 'high';
-      outCtx.drawImage(drawPadCanvas, minX, minY, trimW, trimH, 0, 0, outW, outH);
+      outCanvas.getContext('2d').drawImage(drawPadCanvas, minX, minY, trimW, trimH, 0, 0, outW, outH);
       return outCanvas.toDataURL('image/png');
     }
 
@@ -3099,7 +3147,6 @@
     // =========================================================
     // 8. UIイベントバインディング
     // =========================================================
-    // モード選択モーダル
     document.getElementById('btnModeAquarium').addEventListener('click', () => {
       appState.mode = 'aquarium';
       document.getElementById('modeModal').classList.add('hidden');
@@ -3131,7 +3178,6 @@
       openDrawingStudio();
     });
 
-    // 環境コントロール
     document.getElementById('btnToggleTheme').addEventListener('click', () => {
       appState.deepSeaMode = !appState.deepSeaMode;
       document.getElementById('themeIcon').textContent = appState.deepSeaMode ? '🌙' : '☀️';
@@ -3146,7 +3192,6 @@
       showToast(SoundFX.enabled ? '効果音をONにしました' : '効果音をOFFにしました');
     });
 
-    // 右上QRカード＆HUD表示切替
     document.getElementById('btnToggleSyncCard').addEventListener('click', () => {
       const body = document.getElementById('syncCardBody');
       const isHidden = body.classList.toggle('hidden');
@@ -3497,19 +3542,19 @@
 
     // 海へ泳がせる！（送信）
     document.getElementById('btnSendToOcean').addEventListener('click', () => {
-      if (!appState.connectedRoomCode) {
-        const inputCode = (document.getElementById('targetRoomInput').value || '').trim().toUpperCase();
-        if (inputCode.length === 4) {
-          connectToAquariumRoom(inputCode, true);
-        } else {
-          showToast('先に右上の「4桁ID」を入力して接続してね！');
-          return;
-        }
-      }
-
       const trimmedDataURL = exportTrimmedDrawingDataURL();
       if (!trimmedDataURL) {
         showToast('キャンバスに絵を描いてから送信してね！');
+        return;
+      }
+
+      // 送信先IDが入力されていて未接続なら自動接続
+      const typedCode = document.getElementById('targetRoomInput').value.trim().toUpperCase();
+      if (typedCode.length === 4 && appState.connectedRoomCode !== typedCode) {
+        connectToAquariumRoom(typedCode, true);
+      }
+      if (!appState.connectedRoomCode) {
+        showToast('先に右上の「4桁ID」を入力して接続してね！');
         return;
       }
 
@@ -3549,9 +3594,8 @@
       if (appInitialized) return;
       appInitialized = true;
 
-      initFirebaseBackend();
-
       try {
+        initFirebaseBackend();
         resizeAquariumCanvas();
         initBubbles();
         createSampleCreatures();
