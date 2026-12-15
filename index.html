@@ -759,8 +759,6 @@
     // 3. Firebase Firestore + マルチ経路リアルタイム通信エンジン
     //    ※ 同一Wi-Fiでも別Wi-Fi・4G/5G回線でも即時同期
     // =========================================================
-    // ★ GitHub Pages等で「自分のFirebase」を使う場合は、下の { } 内に
-    //   Firebase Console の firebaseConfig（apiKey, authDomain, projectId など）を貼り付けてください。
     const MY_FIREBASE_CONFIG = {
       apiKey: "AIzaSyAdonZSGfF4G89o1G7x62KObQ-Eu7ZrM6s",
       authDomain: "sinoekakitakitariumu.firebaseapp.com",
@@ -842,7 +840,6 @@
           createdAt: Date.now(),
           payloadJson: JSON.stringify(message)
         });
-        // 送信後少し経ったら古いイベントドキュメントを掃除
         setTimeout(() => {
           deleteDoc(docRef).catch(() => {});
         }, 25000);
@@ -2198,7 +2195,7 @@
         spawnCreatureFromDataURL(c.toDataURL('image/png'), 'glide', 'ぶつみん', false, 125);
       };
 
-      const uploadedCharSrc = 'Gemini_Generated_Image_2n5t2c2n5t2c2n5t.jpg';
+      const uploadedCharSrc = 'IMG_5262.jpeg';
       const charImg = new Image();
       charImg.onload = () => {
         const w = charImg.naturalWidth;
@@ -2298,7 +2295,7 @@
         spawnCreatureFromDataURL(c.toDataURL('image/png'), 'glide', '問いフクロウ', false, 125);
       };
 
-      const owlSrc = 'toi_fukurou.jpg';
+      const owlSrc = encodeURI('問いフクロウ」背景・文字なし.jpeg');
       const owlImg = new Image();
       owlImg.onload = () => {
         const w = owlImg.naturalWidth;
