@@ -793,16 +793,21 @@
           if (!config || !config.apiKey) return false;
 
           const fbApp = initializeApp(config);
-          fbAuth = getAuth(fbApp);
           fbDb = getFirestore(fbApp);
 
-          if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
-            await signInWithCustomToken(fbAuth, __initial_auth_token);
-          } else {
-            await signInAnonymously(fbAuth);
+          try {
+            fbAuth = getAuth(fbApp);
+            if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+              await signInWithCustomToken(fbAuth, __initial_auth_token);
+            } else {
+              await signInAnonymously(fbAuth);
+            }
+            fbUser = fbAuth.currentUser;
+          } catch (authErr) {
+            // 承認済みドメイン未登録やSafari制限時でもFirestore直接接続へフォールバック
+            console.warn('Auth skipped, using direct Firestore:', authErr);
           }
-          fbUser = fbAuth.currentUser;
-          return Boolean(fbUser && fbDb);
+          return Boolean(fbDb);
         } catch (err) {
           console.warn('Firebase init fallback:', err);
           return false;
@@ -826,9 +831,9 @@
       if (!roomCode || roomCode.length !== 4) return;
       if (message.type === 'PING' || message.type === 'PONG') return;
       const ok = await initFirebaseBackend();
-      if (!ok || !fbUser || !fbDb) {
+      if (!ok || !fbDb) {
         if (message.type === 'NEW_CREATURE') {
-          showToast('⚠️ Firebase未接続のためリレー経由で送信します');
+          showToast('⚠️ Firebase初期化失敗: 設定を確認してください');
         }
         return;
       }
@@ -851,7 +856,7 @@
       } catch (e) {
         console.warn('Firebase write error:', e);
         if (message.type === 'NEW_CREATURE') {
-          showToast('⚠️ 送信エラー: ' + (e.code || e.message || '通信失敗'));
+          showToast('⚠️ 送信エラー(' + (e.code || 'Firestore') + '): ルールを確認してください');
         }
       }
     }
@@ -862,7 +867,7 @@
       if (subscribedFbRoom === cleanCode && fbUnsubscribes.length > 0) return;
 
       const ok = await initFirebaseBackend();
-      if (!ok || !fbUser || !fbDb) return;
+      if (!ok || !fbDb) return;
 
       fbUnsubscribes.forEach(fn => { try { fn(); } catch (e) {} });
       fbUnsubscribes = [];
